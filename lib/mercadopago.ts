@@ -31,3 +31,11 @@ export async function paymentStatus(id: string, expected?: string) {
   if(['pending','in_process','authorized','in_mediation'].includes(p.status)) return 'pending';
   return 'failed';
 }
+
+export function paymentPreference(method: unknown) {
+  // Mercado Pago mantém saldo em conta quando disponível; os demais tipos
+  // são restringidos pela preferência do pagamento escolhida pelo doador.
+  if(method==='pix') return {excluded_payment_types:['credit_card','debit_card','prepaid_card','ticket','atm','digital_currency'].map(id=>({id}))};
+  if(method==='card') return {excluded_payment_types:['bank_transfer','debit_card','prepaid_card','ticket','atm','digital_currency'].map(id=>({id}))};
+  return null;
+}

@@ -48,14 +48,19 @@ export async function mpRequest(path: string, token: string, body?: unknown, ide
   }
   return response.json();
 }
-// The provider's payment-method discovery is read-only. No retry with a
-// different credential or less restrictive order is performed on failure.
+// The hosted Checkout Pro sandbox can show payment methods that are not
+// reported by /v1/payment_methods for its test seller. Do not gate sandbox
+// order creation on that list. Production keeps its strict restrictions.
 export async function createOrdersCheckout(cents:number,method:'pix'|'card',email:string,base:string,config:ReturnType<typeof configuration>){
   if(!config.ready||config.api!=='orders')throw new Error('checkout_not_ready');
   const ref=createOrderReference(cents,config.mode,config.signing!);
-  const methods=await mpRequest('/v1/payment_methods',config.token!);
+  const methods=config.mode==='production'?await mpRequest('/v1/payment_methods',config.token!):undefined;
   const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,base,methods),randomUUID());
-  if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode)||order.currency!=='BRL'||order.external_reference!==ref||parseAmount(order.total_amount)!==cents||String(order.integration_data?.application_id)!==config.application)throw new Error('Order incompatível com o ambiente ou aplicação');
+  if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode))throw new Error('order_environment_mismatch');
+  if(order.currency!=='BRL')throw new Error('order_currency_mismatch');
+  if(order.external_reference!==ref)throw new Error('order_reference_mismatch');
+  if(parseAmount(order.total_amount)!==cents)throw new Error('order_amount_mismatch');
+  if(String(order.integration_data?.application_id)!==config.application)throw new Error('order_application_mismatch');
   const url=checkoutUrl(order.checkout_url);
   if(new URL(url).searchParams.get('order_id')!==order.id)throw new Error('URL inválida');
   return url;

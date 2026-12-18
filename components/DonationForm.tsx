@@ -27,16 +27,16 @@ export default function DonationForm({ready,sandbox,orders=false}:{ready:boolean
   <div className="payment-choice">
     <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-pix" onClick={()=>checkout('pix')}>
       <span className="payment-symbol pix-symbol" aria-hidden="true"><i/><i/><i/><i/></span>
-      <span className="payment-copy"><strong>{busy==='pix'?'Abrindo checkout…':'Doar via Pix'}</strong><small>QR Code ou Pix Copia e Cola</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
+      <span className="payment-copy"><strong>{busy==='pix'?'Abrindo checkout…':'Doar via Pix'}</strong><small>{sandbox&&orders?'Selecione Pix no Mercado Pago, se disponível':'QR Code ou Pix Copia e Cola'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
     </button>
     <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-card" onClick={()=>checkout('card')}>
       <span className="payment-symbol card-symbol" aria-hidden="true"><i/></span>
-      <span className="payment-copy"><strong>{busy==='card'?'Abrindo checkout…':'Doar com cartão de crédito'}</strong><small>Checkout seguro do Mercado Pago</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
+      <span className="payment-copy"><strong>{busy==='card'?'Abrindo checkout…':'Doar com cartão de crédito'}</strong><small>{sandbox&&orders?'Selecione cartão de teste no Mercado Pago':'Checkout seguro do Mercado Pago'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
     </button>
   </div>
   {error&&<p role="alert" className="error">{error}</p>}
   {!ready&&<p role="status" className="notice">Checkout ainda não disponível. Aguarde a liberação.</p>}
   <div className="trust">Pagamento processado pelo Mercado Pago</div>
-  {sandbox&&<p className="notice">Ambiente de homologação. Não faça pagamentos reais nem use dados de cartão reais. O Pix depende da disponibilidade no ambiente.</p>}
+  {sandbox&&<p className="notice">Ambiente de homologação. Não faça pagamentos reais nem use dados de cartão reais. Os meios disponíveis são apresentados pelo Mercado Pago; Pix pode não estar disponível no ambiente de teste.</p>}
  </section>
 }

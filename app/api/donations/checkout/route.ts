@@ -9,9 +9,11 @@ export async function POST(req: Request) {
   if(!config.ready) return NextResponse.json({error:'Doações indisponíveis no momento.'},{status:503});
   if(req.headers.get('origin')!==appUrl()) return NextResponse.json({error:'Origem inválida.'},{status:403});
   const incident=randomUUID();
+  let selectedMethod:'pix'|'card'|undefined;
   try {
     if(Number(req.headers.get('content-length')||0)>2048) return NextResponse.json({error:'Requisição muito grande.'},{status:413});
     const {amount,method,email}=await req.json();
+    selectedMethod=method==='pix'||method==='card'?method:undefined;
     const paymentMethods=paymentPreference(method);
     if(!paymentMethods) return NextResponse.json({error:"Selecione Pix ou cartão de crédito."},{status:400});
     const cents=parseAmount(amount);
@@ -32,8 +34,8 @@ export async function POST(req: Request) {
    } catch(e) {
     const detail=e instanceof MercadoPagoError
       ? {status:e.status,operation:e.operation,...e.diagnostics}
-      : {reason:e instanceof Error&&['payment_methods_invalid','payment_method_unavailable','Order incompatível com o ambiente ou aplicação','Checkout ausente','URL inválida'].includes(e.message)?e.message:'unexpected_error'};
-    console.error('Falha ao gerar checkout',{incident,api:config.api,mode:config.mode,...detail});
+      : {reason:e instanceof Error&&['payment_methods_invalid','payment_method_unavailable','order_environment_mismatch','order_currency_mismatch','order_reference_mismatch','order_amount_mismatch','order_application_mismatch','Checkout ausente','URL inválida'].includes(e.message)?e.message:'unexpected_error'};
+    console.error('Falha ao gerar checkout',{incident,api:config.api,mode:config.mode,method:selectedMethod,...detail});
     return NextResponse.json({error:`Não foi possível abrir o checkout. Tente novamente. Código: ${incident.slice(0,8)}`},{status:502});
   }
 }

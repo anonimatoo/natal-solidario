@@ -47,6 +47,10 @@ export function applicationIdFromAccessToken(token:unknown):string|undefined{
  if(typeof token!=='string')return undefined;
  return /^APP_USR-([1-9][0-9]{0,23})-[0-9]{6}-[a-fA-F0-9]{32}-[1-9][0-9]{0,23}$/.exec(token)?.[1];
 }
+export function sellerIdFromAccessToken(token:unknown):string|undefined{
+ if(typeof token!=='string'||!applicationIdFromAccessToken(token))return undefined;
+ return /-([1-9][0-9]{0,23})$/.exec(token)?.[1];
+}
 export function validApplicationId(value:unknown):string|undefined{
  const candidate=typeof value==='string'?value:typeof value==='number'&&Number.isSafeInteger(value)?String(value):'';
  return /^[1-9][0-9]{0,23}$/.test(candidate)?candidate:undefined;

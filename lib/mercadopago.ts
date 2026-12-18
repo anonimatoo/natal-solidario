@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import { verifyReference,parseAmount } from './security.ts';
-import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference,applicationIdFromAccessToken,validApplicationId,orderApplicationId } from './orders.ts';
+import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference,applicationIdFromAccessToken,validApplicationId,orderApplicationId,sellerIdFromAccessToken } from './orders.ts';
 export function configuration() {
   const mode=process.env.MP_ENVIRONMENT==='production'?'production':'sandbox';
   const api=process.env.MP_CHECKOUT_API==='orders'?'orders':'preferences';
-  const token=mode==='production'?process.env.MP_PRODUCTION_ACCESS_TOKEN:api==='orders'?process.env.MP_ORDERS_TEST_ACCESS_TOKEN:process.env.MP_TEST_ACCESS_TOKEN;
+  // Production uses a new secret namespace, never the legacy exposed tokens.
+  const token=mode==='production'?process.env.MP_ORDERS_LIVE_ACCESS_TOKEN:api==='orders'?process.env.MP_ORDERS_TEST_ACCESS_TOKEN:process.env.MP_TEST_ACCESS_TOKEN;
   // The seller test app can have a different Client ID from the parent
   // production app shown in the dashboard. Resolve it from the dedicated test
   // credential, or an explicitly configured ID for a future token format.
@@ -16,10 +17,20 @@ export function configuration() {
     (!process.env.MP_ORDERS_TEST_APPLICATION_ID||Boolean(explicitTestApplication))&&
     (!explicitTestApplication||!tokenApplication||explicitTestApplication===tokenApplication)
   );
-  const webhookSecret=api==='orders'&&mode==='sandbox'?process.env.MP_ORDERS_TEST_WEBHOOK_SECRET:process.env.MP_WEBHOOK_SECRET;
+  const webhookSecret=mode==='production'?process.env.MP_ORDERS_LIVE_WEBHOOK_SECRET:api==='orders'?process.env.MP_ORDERS_TEST_WEBHOOK_SECRET:process.env.MP_WEBHOOK_SECRET;
   const signing=process.env.DONATION_SIGNING_SECRET;
-  const enabled=mode==='sandbox' || (process.env.ENABLE_REAL_DONATIONS==='true' && Boolean(process.env.CAMPAIGN_RESPONSIBLE?.trim() && process.env.CAMPAIGN_CONTACT?.trim() && process.env.MP_WEBHOOK_SECRET));
-  const ready=Boolean(enabled && consistentTestApp && !(mode==='sandbox'&&token&&token===process.env.MP_PRODUCTION_ACCESS_TOKEN) && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
+  const pixToken=process.env.MP_PIX_LIVE_ACCESS_TOKEN,pixSecret=process.env.MP_PIX_LIVE_WEBHOOK_SECRET;
+  const legacyTokens=[process.env.MP_PRODUCTION_ACCESS_TOKEN,process.env.MP_ORDERS_TEST_ACCESS_TOKEN,process.env.MP_TEST_ACCESS_TOKEN,process.env.MP_PIX_TEST_ACCESS_TOKEN].filter(Boolean);
+  const legacySecrets=[process.env.MP_WEBHOOK_SECRET,process.env.MP_ORDERS_TEST_WEBHOOK_SECRET,process.env.MP_PIX_TEST_WEBHOOK_SECRET].filter(Boolean);
+  const seller=sellerIdFromAccessToken(token);
+  const liveReady=Boolean(api==='orders'&&process.env.ENABLE_REAL_DONATIONS==='true'&&process.env.PRODUCTION_READINESS_CONFIRMED==='true'&&
+    process.env.CAMPAIGN_LEGAL_RESPONSIBLE?.trim()&&process.env.CAMPAIGN_LOCATION?.trim()&&process.env.CAMPAIGN_CONTACT?.trim()&&
+    token&&pixToken&&token!==pixToken&&!legacyTokens.includes(token)&&!legacyTokens.includes(pixToken)&&
+    webhookSecret&&pixSecret&&webhookSecret.length>=32&&pixSecret.length>=32&&webhookSecret!==pixSecret&&!legacySecrets.includes(webhookSecret)&&!legacySecrets.includes(pixSecret)&&
+    tokenApplication&&tokenApplication===application&&applicationIdFromAccessToken(pixToken)&&applicationIdFromAccessToken(pixToken)!==application&&
+    seller&&sellerIdFromAccessToken(pixToken)===seller);
+  const enabled=mode==='sandbox'||liveReady;
+  const ready=Boolean(enabled && consistentTestApp && !(mode==='sandbox'&&token&&(token===process.env.MP_PRODUCTION_ACCESS_TOKEN||token===process.env.MP_ORDERS_LIVE_ACCESS_TOKEN||token===process.env.MP_PIX_LIVE_ACCESS_TOKEN)) && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
   return {mode,api,token,signing,ready,application,webhookSecret} as const;
 }
 export function appUrl() {
@@ -72,15 +83,17 @@ export async function createOrdersCheckout(cents:number,method:'pix'|'card',emai
   const methods=config.mode==='production'?await mpRequest('/v1/payment_methods',config.token!):undefined;
   const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,base,methods),randomUUID());
   if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode))throw new Error('order_environment_mismatch');
+  if(config.mode==='production'&&order.user_id!==undefined&&String(order.user_id)!==sellerIdFromAccessToken(config.token))throw new Error('order_seller_mismatch');
   if(order.currency!=='BRL')throw new Error('order_currency_mismatch');
   if(order.external_reference!==ref)throw new Error('order_reference_mismatch');
   if(parseAmount(order.total_amount)!==cents)throw new Error('order_amount_mismatch');
   let returnedApplication=orderApplicationId(order);
   // Some create responses may omit integration metadata. Retrieve the same
   // existing order once, with the same credential, before rejecting it.
-  if(!returnedApplication){
+  if(!returnedApplication||(config.mode==='production'&&order.user_id===undefined)){
     const stored=await mpRequest('/v1/orders/'+order.id,config.token!);
     if(stored.id!==order.id||stored.currency!=='BRL'||stored.external_reference!==ref||parseAmount(stored.total_amount)!==cents)throw new Error('order_reference_mismatch');
+    if(config.mode==='production'&&String(stored.user_id)!==sellerIdFromAccessToken(config.token))throw new Error('order_seller_mismatch');
     returnedApplication=orderApplicationId(stored);
   }
   if(!config.application||returnedApplication!==config.application)throw new OrderApplicationMismatch(config.application,returnedApplication);
@@ -91,7 +104,7 @@ export async function createOrdersCheckout(cents:number,method:'pix'|'card',emai
 export function checkoutUrl(value: unknown) {
   if(typeof value!=='string') throw new Error('Checkout ausente');
   const url=new URL(value);
-  if(url.protocol!=='https:' || !['mercadopago.com.br','www.mercadopago.com.br','mercadopago.com','www.mercadopago.com','sandbox.mercadopago.com.br','sandbox.mercadopago.com'].includes(url.hostname)) throw new Error('URL inválida');
+  if(url.protocol!=='https:' || url.username || url.password || url.port || !['mercadopago.com.br','www.mercadopago.com.br','mercadopago.com','www.mercadopago.com','sandbox.mercadopago.com.br','sandbox.mercadopago.com'].includes(url.hostname)) throw new Error('URL inválida');
   return url.href;
 }
 export async function paymentStatus(id: string, expected?: string) {
@@ -100,6 +113,7 @@ export async function paymentStatus(id: string, expected?: string) {
   if(config.api==='orders'){
     if(!orderIdMatches(id,config.mode))return 'unverified';
     const order=await mpRequest('/v1/orders/'+id,config.token!);
+    if(config.mode==='production'&&String(order.user_id)!==sellerIdFromAccessToken(config.token))return 'unverified';
     return classifyOrder(order,id,config.mode,config.signing!,expected,config.application);
   }
   if(!/^\d{1,24}$/.test(id))return 'unverified';

@@ -1,4 +1,4 @@
-import {createPixSandboxCheckout,pixTestConfiguration,PIX_TEST_CENTS} from '@/lib/pix';
+import {createPixSandboxCheckout,pixTestConfiguration,PIX_TEST_CENTS,createPixLiveCheckout,pixLiveConfiguration} from '@/lib/pix';
 import { randomUUID } from 'node:crypto';
 import { validEmail } from '@/lib/orders';
 import { NextResponse } from 'next/server';
@@ -27,6 +27,11 @@ export async function POST(req: Request) {
         if(cents!==PIX_TEST_CENTS)return NextResponse.json({error:'Para o cenário de teste oficial do Pix, selecione R$ 50,00.'},{status:400});
         return NextResponse.json({url:await createPixSandboxCheckout(email,pix)});
       }
+      if(method==='pix'&&config.mode==='production'){
+        const pix=pixLiveConfiguration();
+        if(!pix.ready)return NextResponse.json({error:'Pix indisponível no momento.'},{status:503});
+        return NextResponse.json({url:await createPixLiveCheckout(cents,email,pix)});
+      }
       return NextResponse.json({url:await createOrdersCheckout(cents,method,email,appUrl(),config)});
     }
     const ref=makeReference(cents,config.mode,config.signing!);
@@ -43,7 +48,7 @@ export async function POST(req: Request) {
       ? {status:e.status,operation:e.operation,...e.diagnostics}
       : e instanceof OrderApplicationMismatch
       ? {reason:'order_application_mismatch',expectedApplication:e.expectedApplication??'missing',returnedApplication:e.returnedApplication??'missing'}
-      : {reason:e instanceof Error&&['payment_methods_invalid','payment_method_unavailable','order_environment_mismatch','order_currency_mismatch','order_reference_mismatch','order_amount_mismatch','order_application_mismatch','Checkout ausente','URL inválida','pix_test_not_configured','pix_order_mismatch','pix_payment_mismatch','pix_ticket_missing','pix_ticket_not_sandbox'].includes(e.message)?e.message:'unexpected_error'};
+      : {reason:e instanceof Error&&['payment_methods_invalid','payment_method_unavailable','order_environment_mismatch','order_currency_mismatch','order_reference_mismatch','order_amount_mismatch','order_application_mismatch','Checkout ausente','URL inválida','pix_test_not_configured','pix_order_mismatch','pix_payment_mismatch','pix_ticket_missing','pix_ticket_not_sandbox','pix_live_not_configured','pix_ticket_not_live','pix_payment_not_pending','order_seller_mismatch'].includes(e.message)?e.message:'unexpected_error'};
     console.error('Falha ao gerar checkout',{incident,api:config.api,mode:config.mode,method:selectedMethod,...detail});
     return NextResponse.json({error:`Não foi possível abrir o checkout. Tente novamente. Código: ${incident.slice(0,8)}`},{status:502});
   }

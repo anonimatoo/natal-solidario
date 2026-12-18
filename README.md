@@ -10,7 +10,7 @@ Copie .env.example para .env.local e configure as variáveis privadas. Para homo
 Configure APP_URL com o endereço HTTPS exato do deployment. Use DONATION_SIGNING_SECRET aleatório (32+ caracteres e estável). No painel Mercado Pago, configurar tópico payment e URL HTTPS /api/mercadopago/webhook, inserir MP_WEBHOOK_SECRET. A rota valida HMAC, timestamp e consulta o pagamento; é idempotente por não gerar efeitos adicionais. Sem banco, o painel Mercado Pago é o registro financeiro oficial. Não existem contadores de arrecadação.
 
 ## Ativação real (bloqueada inicialmente)
-Rotacionar credenciais divulgadas; definir MP_PRODUCTION_ACCESS_TOKEN novo na Vercel; confirmar responsável, contato e localização; configurar webhook e testar; definir MP_ENVIRONMENT=production e ENABLE_REAL_DONATIONS=true somente após aceite. Manter segredo de assinatura. Validar Pix e cartão ponta a ponta, retorno e webhook. Reavaliar robots antes da divulgação. Não commitar .env.local. A chave pública e OAuth não são necessários para Checkout Pro de uma única conta.
+Rotacionar credenciais divulgadas; configurar os segredos novos listados na seção Produção; confirmar responsável legal, contato e localização; configurar ambos os webhooks e testar; somente após aceite definir MP_ENVIRONMENT=production, PRODUCTION_READINESS_CONFIRMED=true e ENABLE_REAL_DONATIONS=true. Manter segredo de assinatura. Validar Pix e cartão ponta a ponta, retorno e webhook. Reavaliar robots antes da divulgação. Não commitar .env.local. A chave pública e OAuth não são necessários para Checkout Pro de uma única conta.
 
 ## Nova API de Orders (compatibilidade preparada)
 A integração clássica continua como padrão. Para homologar uma nova aplicação Checkout Pro via Orders, configure MP_CHECKOUT_API=orders, MP_ENVIRONMENT=sandbox, MP_ORDERS_APPLICATION_ID (ID da aplicação de produção, preservado), MP_ORDERS_TEST_ACCESS_TOKEN (exclusivamente obtido no ambiente Teste do painel), e MP_ORDERS_TEST_WEBHOOK_SECRET. Não confunda tokens APP_USR de teste e produção. No sandbox, o ID é extraído do Client ID da credencial de teste, conforme o formato documentado de Access Token. MP_ORDERS_TEST_APPLICATION_ID é opcional para formatos futuros; se for incompatível com o token, o checkout é bloqueado. A rota cria uma order manual, exige somente e-mail para o comprovante, restringe meios de pagamento em produção e deixa o checkout hospedado determinar os métodos no sandbox, assina uma referência compacta e usa um UUID de idempotência. A resposta deve corresponder ao ambiente e à aplicação. Configure o tópico Order (Mercado Pago) no webhook /api/mercadopago/webhook. Antes de ativar produção, homologue criação de order, pagamento, retorno e assinatura do webhook com credenciais válidas, confirme a conta recebedora e use novo Access Token privado de produção. A disponibilidade dos métodos e o formato das respostas precisam ser confirmados na API; testes locais não substituem homologação real.
@@ -43,6 +43,42 @@ O cenário oficial utiliza R$50 e titular APRO. O portal oficial de teste do
 Mercado Pago (ticket_url com /sandbox/payments/) apresenta instruções Pix; nunca
 é retornada uma URL real de Pix neste fluxo. O provedor pode aprovar a simulação
 automaticamente; não pague o QR por aplicativo bancário real. O valor não é
-arrecadação. A rotina não habilita Pix direto real.
+arrecadação. Este fluxo de teste não habilita Pix direto real; existe uma rotina de produção separada, bloqueada até a configuração e o aceite.
 Documentação: https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/integration-test/pix
 e https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-integration/websites/pix.
+
+
+## Produção de Pix direto + cartão (desativada por padrão)
+A produção usa a aplicação Checkout Pro Orders para cartão e a aplicação
+Checkout Transparente Orders para Pix, ambas da mesma conta recebedora.
+O Pix real aceita o valor escolhido (R$ 10 a R$ 10.000), usa a API oficial em
+modo automático e redireciona exclusivamente ao ticket Pix de produção
+do Mercado Pago. Não usa o cenário APRO de teste. A assinatura dos webhooks,
+referência, aplicação, vendedor, moeda, valor e estado da order são validados.
+O site não afirma que uma doação foi paga até receber confirmação do provedor.
+O painel Mercado Pago continua sendo o registro financeiro oficial.
+
+Novas variáveis privadas (não commitar os valores):
+- MP_ORDERS_LIVE_ACCESS_TOKEN, MP_ORDERS_LIVE_WEBHOOK_SECRET
+- MP_PIX_LIVE_ACCESS_TOKEN, MP_PIX_LIVE_WEBHOOK_SECRET
+- MP_ORDERS_APPLICATION_ID: ID da aplicação Checkout Pro de produção (já configurado, verificar).
+- CAMPAIGN_LEGAL_RESPONSIBLE: nome público completo do responsável legal.
+- CAMPAIGN_LOCATION: município/UF das famílias atendidas.
+- CAMPAIGN_CONTACT: contato público de atendimento.
+
+No painel de cada aplicação, após renovar as credenciais, configure o evento
+Order em Produção:
+- cartão: https://natal-solidario-familias-2026.vercel.app/api/mercadopago/webhook
+- Pix: https://natal-solidario-familias-2026.vercel.app/api/mercadopago/pix-webhook
+
+As assinaturas de produção devem ser novas, exclusivas de cada app e diferentes
+das assinaturas expostas/anteriores. O código rejeita a reutilização dos valores
+antigos presentes na Vercel e rejeita aplicações de recebedores distintos.
+Não remova a proteção de webhooks. Não coloque segredos em chats, commits ou logs.
+
+Durante a preparação manter ENABLE_REAL_DONATIONS=false e
+PRODUCTION_READINESS_CONFIRMED=false. Só liberar os dois após confirmação da
+identidade/autorização do responsável, verificação da conta recebedora, da
+titularidade da campanha e homologação ponta a ponta de Pix e cartão com
+credenciais novas. Os testes automatizados usam respostas simuladas, não criam
+cobranças reais, e não substituem a homologação externa.

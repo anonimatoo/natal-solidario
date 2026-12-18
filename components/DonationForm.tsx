@@ -2,7 +2,7 @@
 import {useState} from 'react';
 const presets=['10','25','50','100','200'];
 type Method='pix'|'card';
-export default function DonationForm({ready,sandbox,orders=false,pixTestReady=false}:{ready:boolean;sandbox:boolean;orders?:boolean;pixTestReady?:boolean}){
+export default function DonationForm({ready,sandbox,orders=false,pixTestReady=false,pixLiveReady=false}:{ready:boolean;sandbox:boolean;orders?:boolean;pixTestReady?:boolean;pixLiveReady?:boolean}){
  const [selected,setSelected]=useState('25'),[custom,setCustom]=useState(''),[busy,setBusy]=useState<Method|null>(null),[error,setError]=useState('');
  const [email,setEmail]=useState('');
  const emailValid=!orders||(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email.length<=128);
@@ -10,7 +10,7 @@ export default function DonationForm({ready,sandbox,orders=false,pixTestReady=fa
  const number=Number(amount.replace(',','.'));
  const valid=/^\d{1,5}([.,]\d{1,2})?$/.test(amount)&&number>=10&&number<=10000;
  const directPix=sandbox&&orders;
- const pixAvailable=!directPix||pixTestReady;
+ const pixAvailable=!orders||(sandbox?pixTestReady:pixLiveReady);
  const label=valid?number.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'';
  async function checkout(method:Method){
   if(!ready||busy||!valid||!emailValid||(method==='pix'&&(!pixAvailable||(directPix&&number!==50))))return;
@@ -29,7 +29,7 @@ export default function DonationForm({ready,sandbox,orders=false,pixTestReady=fa
   <div className="payment-choice">
     <button type="button" disabled={!ready||!pixAvailable||!valid||!emailValid||busy!==null||(directPix&&number!==50)} className="payment-button payment-pix" onClick={()=>checkout('pix')}>
       <span className="payment-symbol pix-symbol" aria-hidden="true"><i/><i/><i/><i/></span>
-      <span className="payment-copy"><strong>{busy==='pix'?'Abrindo checkout…':'Doar via Pix'}</strong><small>{directPix&&!pixTestReady?'Aguardando configuração do Pix de teste':directPix?'QR Code e Copia e Cola de teste (R$ 50)':'QR Code ou Pix Copia e Cola'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
+      <span className="payment-copy"><strong>{busy==='pix'?'Abrindo checkout…':'Doar via Pix'}</strong><small>{!pixAvailable?'Pix temporariamente indisponível':directPix?'QR Code e Copia e Cola de teste (R$ 50)':'QR Code ou Pix Copia e Cola'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
     </button>
     <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-card" onClick={()=>checkout('card')}>
       <span className="payment-symbol card-symbol" aria-hidden="true"><i/></span>

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {applicationIdFromAccessToken,createOrderReference,orderApplicationId,verifyOrderReference} from './orders.ts';
+import {applicationIdFromAccessToken,createOrderReference,orderApplicationId,verifyOrderReference,sellerIdFromAccessToken,orderIdMatches} from './orders.ts';
 import {configuration,mpRequest} from './mercadopago.ts';
 import {parseAmount} from './security.ts';
 
@@ -11,7 +11,7 @@ export function pixTestConfiguration(){
  const webhookSecret=process.env.MP_PIX_TEST_WEBHOOK_SECRET;
  const ready=Boolean(main.mode==='sandbox'&&process.env.ENABLE_REAL_DONATIONS==='false'&&
    main.api==='orders'&&application&&application!==main.application&&
-   token!==main.token&&token!==process.env.MP_PRODUCTION_ACCESS_TOKEN&&
+   token!==main.token&&token!==process.env.MP_PRODUCTION_ACCESS_TOKEN&&token!==process.env.MP_ORDERS_LIVE_ACCESS_TOKEN&&token!==process.env.MP_PIX_LIVE_ACCESS_TOKEN&&
    main.signing&&main.signing.length>=32&&webhookSecret?.trim());
  return {ready,token,application,signing:main.signing,webhookSecret} as const;
 }
@@ -75,4 +75,72 @@ export async function pixSandboxStatus(id:string,config=pixTestConfiguration()){
  if(!config.ready||!config.token||!config.application||!config.signing||!validPixOrderId(id))return 'unverified';
  const order=await mpRequest('/v1/orders/'+id,config.token) as PixOrder;
  return classifyPixSandboxOrder(order,id,config.application,config.signing);
+}
+
+// Production uses only newly provisioned secrets. It can never fall back to
+// the sandbox token or the previously exposed production configuration.
+export function pixLiveConfiguration(){
+ const main=configuration(),token=process.env.MP_PIX_LIVE_ACCESS_TOKEN;
+ const application=applicationIdFromAccessToken(token),seller=sellerIdFromAccessToken(token);
+ const webhookSecret=process.env.MP_PIX_LIVE_WEBHOOK_SECRET;
+ const ready=Boolean(main.mode==='production'&&main.ready&&token&&application&&seller&&webhookSecret);
+ return {ready,token,application,seller,signing:main.signing,webhookSecret} as const;
+}
+export function pixLiveBody(cents:number,ref:string,email:string){
+ if(!Number.isSafeInteger(cents)||cents<1000||cents>1000000)throw new Error('pix_amount_invalid');
+ const total=(cents/100).toFixed(2);
+ return {type:'online',processing_mode:'automatic',external_reference:ref,total_amount:total,
+  payer:{email},transactions:{payments:[{amount:total,payment_method:{id:'pix',type:'bank_transfer'},expiration_time:'PT30M'}]}};
+}
+export function livePixTicket(value:unknown){
+ if(typeof value!=='string')throw new Error('pix_ticket_missing');
+ const u=new URL(value);
+ if(u.protocol!=='https:'||u.username||u.password||u.port||
+   !['www.mercadopago.com.br','mercadopago.com.br'].includes(u.hostname)||
+   !/^\/payments\/[0-9]+\/ticket\/?$/.test(u.pathname))throw new Error('pix_ticket_not_live');
+ return u.href;
+}
+function livePixPayment(order:PixOrder,id:string,ref:string,cents:number,config:ReturnType<typeof pixLiveConfiguration>){
+ if(!config.application||!config.signing||!config.seller)return undefined;
+ const signed=verifyOrderReference(ref,config.signing);
+ if(!orderIdMatches(id,'production')||order.id!==id||order.type!=='online'||order.processing_mode!=='automatic'||
+    order.external_reference!==ref||signed?.mode!=='production'||signed.cents!==cents||
+    order.country_code!=='BRA'||(order.currency!==undefined&&order.currency!=='BRL')||
+    parseAmount(order.total_amount)!==cents||orderApplicationId(order)!==config.application||String(order.user_id)!==config.seller)return undefined;
+ const transactions=record(order.transactions),payments=transactions?.payments;
+ if(!Array.isArray(payments)||payments.length!==1)return undefined;
+ const payment=record(payments[0]),method=record(payment?.payment_method);
+ if(!payment||!method||method.id!=='pix'||method.type!=='bank_transfer'||parseAmount(payment.amount)!==cents)return undefined;
+ return {payment,method};
+}
+export async function createPixLiveCheckout(cents:number,email:string,config=pixLiveConfiguration()){
+ if(!config.ready||!config.token||!config.signing)throw new Error('pix_live_not_configured');
+ const ref=createOrderReference(cents,'production',config.signing);
+ let order=await mpRequest('/v1/orders',config.token,pixLiveBody(cents,ref,email),randomUUID()) as PixOrder;
+ if(!validPixOrderId(order.id)||!orderIdMatches(order.id,'production'))throw new Error('pix_order_mismatch');
+ const id=order.id;
+ // A criação pode omitir metadados de integração. Consultar a mesma order,
+ // sem repetir o POST, antes de exigir a identidade do recebedor.
+ if(order.user_id===undefined||!orderApplicationId(order))order=await mpRequest('/v1/orders/'+id,config.token) as PixOrder;
+ const pix=livePixPayment(order,id,ref,cents,config);
+ if(!pix)throw new Error('pix_order_mismatch');
+ if(order.status!=='action_required'||order.status_detail!=='waiting_transfer')throw new Error('pix_payment_not_pending');
+ return livePixTicket(pix.method.ticket_url);
+}
+export function classifyPixLiveOrder(order:PixOrder,id:string,config:ReturnType<typeof pixLiveConfiguration>){
+ const ref=order.external_reference;
+ if(typeof ref!=='string'||!config.signing)return 'unverified';
+ const signed=verifyOrderReference(ref,config.signing);
+ if(!signed||signed.mode!=='production')return 'unverified';
+ const pix=livePixPayment(order,id,ref,signed.cents,config);
+ if(!pix)return 'unverified';
+ try{livePixTicket(pix.method.ticket_url)}catch{return 'unverified'}
+ if(order.status==='processed'&&order.status_detail==='accredited'&&parseAmount(order.total_paid_amount)===signed.cents&&pix.payment.status==='processed'&&pix.payment.status_detail==='accredited')return 'approved';
+ if(['failed','canceled','expired','refunded','charged_back'].includes(String(order.status)))return 'failed';
+ return 'pending';
+}
+export async function pixLiveStatus(id:string,config=pixLiveConfiguration()){
+ if(!config.ready||!config.token||!orderIdMatches(id,'production'))return 'unverified';
+ const order=await mpRequest('/v1/orders/'+id,config.token) as PixOrder;
+ return classifyPixLiveOrder(order,id,config);
 }

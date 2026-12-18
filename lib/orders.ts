@@ -17,11 +17,28 @@ export function validEmail(value:unknown):value is string{return typeof value===
 export function orderIdMatches(id:string,mode:Mode){
  return /^ORD[A-Z0-9]{16,45}$/.test(id)&&(id.startsWith('ORDTST')===(mode==='sandbox'));
 }
-export function createOrderBody(cents:number,method:'pix'|'card',email:string,ref:string,base:string){
+// Consult the seller's enabled methods, rather than sending legacy types that
+// may not exist in the account/country. The Orders API calls digital_wallet wallet.
+export function orderExcludedTypes(method:'pix'|'card',methods:unknown):string[]{
+ if(!Array.isArray(methods))throw new Error('payment_methods_invalid');
+ const usable=methods.filter(m=>m&&typeof m==='object'&&m.status!=='inactive');
+ const selected=method==='pix'
+  ?usable.some(m=>m.id==='pix'&&m.payment_type_id==='bank_transfer')
+  :usable.some(m=>m.payment_type_id==='credit_card');
+ if(!selected)throw new Error('payment_method_unavailable');
+ const allowed=method==='pix'?'bank_transfer':'credit_card';
+ const types=new Set<string>();
+ for(const m of usable){
+  const t=m.payment_type_id;
+  if(typeof t==='string'&&/^[a-z_]{1,40}$/.test(t)&&t!==allowed)types.add(t==='digital_wallet'?'wallet':t);
+ }
+ return [...types].sort();
+}
+export function createOrderBody(cents:number,method:'pix'|'card',email:string,ref:string,base:string,methods:unknown){
  const back=(page:string)=>base+'/doacao/'+page+'?ref='+encodeURIComponent(ref);
- const notAllowed=['debit_card','prepaid_card','ticket','atm','digital_currency','account_money','wallet',method==='pix'?'credit_card':'bank_transfer'];
+ const notAllowed=orderExcludedTypes(method,methods);
  const total=(cents/100).toFixed(2);
- return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:total,external_reference:ref,expiration_time:'PT30M',payer:{email},items:[{title:'Natal Solidário — Doação',unit_price:total,quantity:1}],config:{online:{success_url:back('aprovada'),pending_url:back('pendente'),failure_url:back('recusada'),auto_return:'approved'},payment_method:{not_allowed_types:notAllowed}}};
+ return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:total,external_reference:ref,payer:{email},items:[{title:'Natal Solidário — Doação',unit_price:total,quantity:1}],config:{online:{success_url:back('aprovada'),pending_url:back('pendente'),failure_url:back('recusada'),auto_return:'approved'},payment_method:{not_allowed_types:notAllowed}}};
 }
 export function classifyOrder(p:Record<string,unknown>,id:string,mode:Mode,secret:string,expected?:string,application?:string){
  const ref=verifyOrderReference(p.external_reference,secret);

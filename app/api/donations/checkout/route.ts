@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { createOrderBody,createOrderReference,orderIdMatches,validEmail } from '@/lib/orders';
+import { validEmail } from '@/lib/orders';
 import { NextResponse } from 'next/server';
 import { parseAmount, makeReference } from '@/lib/security';
-import { appUrl, configuration, mpRequest, checkoutUrl, paymentPreference } from '@/lib/mercadopago';
+import { appUrl, configuration, mpRequest, checkoutUrl, paymentPreference, MercadoPagoError,createOrdersCheckout } from '@/lib/mercadopago';
 export const runtime='nodejs';
 export async function POST(req: Request) {
   const config=configuration();
   if(!config.ready) return NextResponse.json({error:'Doações indisponíveis no momento.'},{status:503});
   if(req.headers.get('origin')!==appUrl()) return NextResponse.json({error:'Origem inválida.'},{status:403});
+  const incident=randomUUID();
   try {
     if(Number(req.headers.get('content-length')||0)>2048) return NextResponse.json({error:'Requisição muito grande.'},{status:413});
     const {amount,method,email}=await req.json();
@@ -17,10 +18,7 @@ export async function POST(req: Request) {
     if(cents===null) return NextResponse.json({error:'Informe um valor de R$ 10 a R$ 10.000.'},{status:400});
     if(config.api==='orders'){
       if(!validEmail(email))return NextResponse.json({error:'Informe um e-mail válido para o recibo do Mercado Pago.'},{status:400});
-      const ref=createOrderReference(cents,config.mode,config.signing!);
-      const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,appUrl()),randomUUID());
-      if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode)||order.currency!=='BRL'||order.external_reference!==ref||String(order.integration_data?.application_id)!==config.application)throw new Error('Order incompatível com o ambiente ou aplicação');
-      return NextResponse.json({url:checkoutUrl(order.checkout_url)});
+      return NextResponse.json({url:await createOrdersCheckout(cents,method,email,appUrl(),config)});
     }
     const ref=makeReference(cents,config.mode,config.signing!);
     const base=appUrl();
@@ -31,5 +29,11 @@ export async function POST(req: Request) {
       notification_url:base+'/api/mercadopago/webhook?source_news=webhooks',expires:true,expiration_date_to:new Date(Date.now()+30*60*1000).toISOString()
     });
     return NextResponse.json({url:checkoutUrl(p.init_point)});
-  } catch(e) {console.error('Falha ao gerar checkout',e instanceof Error?e.message:'erro');return NextResponse.json({error:'Não foi possível abrir o checkout. Tente novamente.'},{status:502});}
+   } catch(e) {
+    const detail=e instanceof MercadoPagoError
+      ? {status:e.status,operation:e.operation,...e.diagnostics}
+      : {reason:e instanceof Error&&['payment_methods_invalid','payment_method_unavailable','Order incompatível com o ambiente ou aplicação','Checkout ausente','URL inválida'].includes(e.message)?e.message:'unexpected_error'};
+    console.error('Falha ao gerar checkout',{incident,api:config.api,mode:config.mode,...detail});
+    return NextResponse.json({error:`Não foi possível abrir o checkout. Tente novamente. Código: ${incident.slice(0,8)}`},{status:502});
+  }
 }

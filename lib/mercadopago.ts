@@ -1,5 +1,6 @@
-import { verifyReference } from './security.ts';
-import { classifyOrder, orderIdMatches } from './orders.ts';
+import {randomUUID} from 'node:crypto';
+import { verifyReference,parseAmount } from './security.ts';
+import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference } from './orders.ts';
 export function configuration() {
   const mode=process.env.MP_ENVIRONMENT==='production'?'production':'sandbox';
   const api=process.env.MP_CHECKOUT_API==='orders'?'orders':'preferences';
@@ -8,16 +9,56 @@ export function configuration() {
   const webhookSecret=api==='orders'&&mode==='sandbox'?process.env.MP_ORDERS_TEST_WEBHOOK_SECRET:process.env.MP_WEBHOOK_SECRET;
   const signing=process.env.DONATION_SIGNING_SECRET;
   const enabled=mode==='sandbox' || (process.env.ENABLE_REAL_DONATIONS==='true' && Boolean(process.env.CAMPAIGN_RESPONSIBLE?.trim() && process.env.CAMPAIGN_CONTACT?.trim() && process.env.MP_WEBHOOK_SECRET));
-  const ready=Boolean(enabled && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
+  const ready=Boolean(enabled && !(mode==='sandbox'&&token&&token===process.env.MP_PRODUCTION_ACCESS_TOKEN) && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
   return {mode,api,token,signing,ready,application,webhookSecret} as const;
 }
 export function appUrl() {
   return new URL(process.env.APP_URL || (process.env.VERCEL_URL?`https://${process.env.VERCEL_URL}`:'http://localhost:3000')).origin;
 }
+const providerCodes=new Set(['empty_required_header','invalid_idempotency_key_length','required_properties','order_items_total_amount_mismatch','property_value','property_type','json_syntax_error','idempotency_key_already_used','resource_locked','internal_error','unauthorized','forbidden','invalid_access_token','invalid_credentials','bad_request','invalid_request','invalid_parameters','invalid_parameter','invalid_payment_method','invalid_payment_type','invalid_expiration_time','invalid_external_reference','invalid_payer','invalid_email','invalid_config','invalid_order','invalid_order_type','invalid_processing_mode','invalid_capture_mode','invalid_payment_method_type','not_found']);
+const providerFields=['type','processing_mode','capture_mode','total_amount','external_reference','expiration_time','payer.email','items','unit_price','quantity','config.online','success_url','failure_url','pending_url','auto_return','config.payment_method','not_allowed_types','not_allowed_ids','payment_type_id'];
+// Only emit fixed, known codes and field names; never raw provider messages or payloads.
+export function safeProviderError(body:unknown){
+ const codes=new Set<string>(),fields=new Set<string>();
+ function visit(v:unknown,depth=0){
+  if(depth>5||!v||typeof v!=='object')return;
+  if(Array.isArray(v)){for(const item of v.slice(0,20))visit(item,depth+1);return;}
+  for(const [key,value] of Object.entries(v).slice(0,30)){
+   if(typeof value==='string'){
+    if(['code','error'].includes(key)&&providerCodes.has(value))codes.add(value);
+    if(['message','description','path','field','property','detail'].includes(key)){
+     for(const field of providerFields)if(value.includes(field))fields.add(field);
+    }
+   }else if(['errors','cause','causes','details','error','detail'].includes(key))visit(value,depth+1);
+  }
+ }
+ visit(body);
+ return {codes:[...codes],fields:[...fields]};
+}
+export class MercadoPagoError extends Error {
+ constructor(readonly status:number,readonly operation:string,readonly diagnostics:ReturnType<typeof safeProviderError>){super(`Mercado Pago HTTP ${status}`)}
+}
 export async function mpRequest(path: string, token: string, body?: unknown, idempotencyKey?:string) {
-  const response=await fetch('https://api.mercadopago.com'+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',...(idempotencyKey?{'X-Idempotency-Key':idempotencyKey}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(10000)});
-  if(!response.ok) throw new Error(`Mercado Pago HTTP ${response.status}`);
+  const response=await fetch('https://api.mercadopago.com'+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',Accept:'application/json',...(idempotencyKey?{'X-Idempotency-Key':idempotencyKey}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if(!response.ok){
+    let body:unknown;
+    try{body=await response.json()}catch{}
+    const operation=path==='/v1/orders'?'create_order':path==='/v1/payment_methods'?'payment_methods':path==='/checkout/preferences'?'create_preference':'read_payment';
+    throw new MercadoPagoError(response.status,operation,safeProviderError(body));
+  }
   return response.json();
+}
+// The provider's payment-method discovery is read-only. No retry with a
+// different credential or less restrictive order is performed on failure.
+export async function createOrdersCheckout(cents:number,method:'pix'|'card',email:string,base:string,config:ReturnType<typeof configuration>){
+  if(!config.ready||config.api!=='orders')throw new Error('checkout_not_ready');
+  const ref=createOrderReference(cents,config.mode,config.signing!);
+  const methods=await mpRequest('/v1/payment_methods',config.token!);
+  const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,base,methods),randomUUID());
+  if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode)||order.currency!=='BRL'||order.external_reference!==ref||parseAmount(order.total_amount)!==cents||String(order.integration_data?.application_id)!==config.application)throw new Error('Order incompatível com o ambiente ou aplicação');
+  const url=checkoutUrl(order.checkout_url);
+  if(new URL(url).searchParams.get('order_id')!==order.id)throw new Error('URL inválida');
+  return url;
 }
 export function checkoutUrl(value: unknown) {
   if(typeof value!=='string') throw new Error('Checkout ausente');

@@ -18,3 +18,7 @@ A integração clássica continua como padrão. Para homologar uma nova aplicaç
 ### Compatibilidade Kali/Termux
 Os testes compilam TypeScript com a versão local do TypeScript e executam JavaScript
 pelo Node.js, sem depender de suporte nativo a TypeScript. Use `npm ci && npm test`.
+
+### Diagnóstico de HTTP 400 (Orders)
+O checkout consulta os meios ativos em `GET /v1/payment_methods` antes de criar a order. Envia apenas tipos retornados para exclusão (convertendo `digital_wallet` em `wallet`) e deixa a duração seguir o padrão do Mercado Pago. Se Pix ou cartão não estiver disponível na conta, não cria a order. Os logs registram a operação, status, códigos conhecidos e nomes de campos, sem corpo da resposta, e-mail ou credenciais. O código de ocorrência mostrado na página permite localizar o erro na Vercel.
+A documentação de referência está em https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/create-order e https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/additional-settings/exclude-payment-methods. A causa original do HTTP 400 não é comprovável sem a resposta anterior do provedor. Para homologação, use credenciais de teste rotacionadas e mantenha `ENABLE_REAL_DONATIONS=false`.

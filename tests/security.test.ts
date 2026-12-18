@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseAmount,makeReference,verifyReference,sign,verifyWebhook} from '../lib/security.ts';
-import {checkoutUrl,configuration,paymentPreference} from '../lib/mercadopago.ts';
+import {checkoutUrl,configuration,paymentPreference,safeProviderError,mpRequest,MercadoPagoError,createOrdersCheckout} from '../lib/mercadopago.ts';
 test('valores válidos em reais',()=>{assert.equal(parseAmount('10'),1000);assert.equal(parseAmount('25,99'),2599);assert.equal(parseAmount('10000'),1000000)});
 test('rejeita valores inválidos e menores que mínimo',()=>{for(const x of ['9.99','0','-10','10e2','1.234','Infinity','10001',10,null])assert.equal(parseAmount(x),null)});
 test('referência assinada não permite alterar valor',()=>{const k='secret'.repeat(8),r=makeReference(2500,'sandbox',k);assert.deepEqual(verifyReference(r,k),{mode:'sandbox',cents:2500});assert.equal(verifyReference(r.replace('.2500.','.1000.'),k),null);assert.equal(verifyReference(r,k+'x'),null)});
@@ -11,7 +11,37 @@ test('produção bloqueada sem autorização e responsável',()=>{const vars={..
 
 test('Pix e cartão têm preferências distintas e rejeitam métodos inválidos',()=>{const pix=paymentPreference('pix')!;const card=paymentPreference('card')!;assert.ok(pix.excluded_payment_types.some(x=>x.id==='credit_card'));assert.ok(!pix.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(card.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(!card.excluded_payment_types.some(x=>x.id==='credit_card'));assert.equal(paymentPreference('boleto'),null);assert.equal(paymentPreference(undefined),null)});
 
-import {createOrderReference,verifyOrderReference,createOrderBody,classifyOrder} from '../lib/orders.ts';
+import {createOrderReference,verifyOrderReference,createOrderBody,classifyOrder,orderExcludedTypes} from '../lib/orders.ts';
 test('Orders: referência curta, assinada e sem caracteres inválidos',()=>{const key='x'.repeat(32);const ref=createOrderReference(1000,'sandbox',key);assert.ok(ref.length<=64);assert.match(ref,/^[A-Za-z0-9_-]+$/);assert.deepEqual(verifyOrderReference(ref,key),{mode:'sandbox',cents:1000});assert.equal(verifyOrderReference(ref.replace('_1000_','_9000_'),key),null)});
-test('Orders: Pix e cartão preservam valores e retorno',()=>{const pix=createOrderBody(1000,'pix','buyer@example.com','ref','https://example.com');const card=createOrderBody(2500,'card','buyer@example.com','ref','https://example.com');assert.equal(pix.total_amount,'10.00');assert.equal(card.items[0].unit_price,'25.00');assert.ok(pix.config.payment_method.not_allowed_types.includes('credit_card'));assert.ok(card.config.payment_method.not_allowed_types.includes('bank_transfer'));assert.match(pix.config.online.success_url,/ref=ref$/)});
+const methods=[{id:'pix',payment_type_id:'bank_transfer',status:'active'},{id:'visa',payment_type_id:'credit_card',status:'active'},{id:'master',payment_type_id:'credit_card',status:'active'},{id:'bolbradesco',payment_type_id:'ticket',status:'active'}];
+test('Orders: Pix e cartão preservam valores e retorno',()=>{const pix=createOrderBody(1000,'pix','buyer@example.com','ref','https://example.com',methods);const card=createOrderBody(2500,'card','buyer@example.com','ref','https://example.com',methods);assert.equal(pix.total_amount,'10.00');assert.equal(card.items[0].unit_price,'25.00');assert.ok(pix.config.payment_method.not_allowed_types.includes('credit_card'));assert.ok(card.config.payment_method.not_allowed_types.includes('bank_transfer'));assert.match(pix.config.online.success_url,/ref=ref$/)});
 test('Orders: só confirma saldo integral da aplicação e ambiente corretos',()=>{const secret='z'.repeat(32),ref=createOrderReference(1000,'sandbox',secret),id='ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9';const p={id,external_reference:ref,currency:'BRL',status:'processed',status_detail:'accredited',total_amount:'10.00',total_paid_amount:'10.00',integration_data:{application_id:'123'}};assert.equal(classifyOrder(p,id,'sandbox',secret,ref,'123'),'approved');assert.equal(classifyOrder({...p,total_paid_amount:'9.00'},id,'sandbox',secret,ref,'123'),'pending');assert.equal(classifyOrder(p,id,'production',secret,ref,'123'),'unverified');assert.equal(classifyOrder(p,id,'sandbox',secret,ref,'other'),'unverified')});
+
+test('Orders: exclui apenas tipos retornados pela API e não envia expiração opcional',()=>{assert.deepEqual(orderExcludedTypes('pix',methods),['credit_card','ticket']);assert.deepEqual(orderExcludedTypes('card',methods),['bank_transfer','ticket']);assert.deepEqual(orderExcludedTypes('pix',[...methods,{id:'wallet',payment_type_id:'digital_wallet'}]),['credit_card','ticket','wallet']);assert.throws(()=>orderExcludedTypes('pix',methods.slice(1)),/payment_method_unavailable/);assert.throws(()=>orderExcludedTypes('card',null),/payment_methods_invalid/);assert.ok(!('expiration_time' in createOrderBody(1000,'pix','test@example.com','ref','https://example.com',methods)))});
+test('diagnóstico não registra e-mail, token, valores ou mensagem original',()=>{const d=safeProviderError({errors:[{code:'property_value',message:'invalid config.payment_method.not_allowed_types: buyer@example.com APP_USR-fake-secret'},{code:'APP_USR-fake-secret',message:'secret raw value'}]});assert.deepEqual(d.codes,['property_value']);assert.ok(d.fields.includes('not_allowed_types'));assert.doesNotMatch(JSON.stringify(d),/buyer@|APP_USR|secret raw/)});
+test('HTTP 400 é diagnóstico estruturado sem segredo',async()=>{const old=globalThis.fetch;try{globalThis.fetch=async()=>new Response(JSON.stringify({errors:[{code:'required_properties',message:'payer.email missing'}]}),{status:400});await assert.rejects(mpRequest('/v1/orders','fake-token',{}),e=>e instanceof MercadoPagoError&&e.status===400&&e.operation==='create_order'&&e.diagnostics.codes.includes('required_properties')&&!JSON.stringify(e).includes('fake-token'))}finally{globalThis.fetch=old}});
+test('sandbox não aceita token igual ao de produção',()=>{const vars={...process.env};try{Object.assign(process.env,{MP_ENVIRONMENT:'sandbox',MP_CHECKOUT_API:'orders',MP_ORDERS_TEST_ACCESS_TOKEN:'APP_USR-example',MP_PRODUCTION_ACCESS_TOKEN:'APP_USR-example',MP_ORDERS_APPLICATION_ID:'123',DONATION_SIGNING_SECRET:'x'.repeat(32),ENABLE_REAL_DONATIONS:'false'});assert.equal(configuration().ready,false)}finally{process.env=vars}});
+
+test('checkout Orders: fluxo Pix e cartão completo simulado, sem rede',async()=>{
+ const old=globalThis.fetch,config={mode:'sandbox',api:'orders',ready:true,token:'fake-token',signing:'x'.repeat(32),application:'123',webhookSecret:'fake'} as const;
+ const id='ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9',base='https://example.com';
+ try{
+  for(const method of ['pix','card'] as const){
+   let calls=0;
+   globalThis.fetch=async(input,init)=>{
+    calls++;
+    if(String(input).endsWith('/v1/payment_methods'))return Response.json(methods);
+    assert.equal(String(input),'https://api.mercadopago.com/v1/orders');
+    assert.match(new Headers(init?.headers).get('X-Idempotency-Key')!,/^[a-f0-9-]{36}$/);
+    const b=JSON.parse(String(init?.body));
+    assert.equal(b.total_amount,'10.00');
+    assert.deepEqual(b.config.payment_method.not_allowed_types,method==='pix'?['credit_card','ticket']:['bank_transfer','ticket']);
+    return Response.json({id,currency:'BRL',external_reference:b.external_reference,total_amount:'10.00',integration_data:{application_id:'123'},checkout_url:'https://www.mercadopago.com.br/checkout/v1/redirect?order_id='+id},{status:201});
+   };
+   assert.match(await createOrdersCheckout(1000,method,'test@example.com',base,config),/order_id=ORDTST/);
+   assert.equal(calls,2);
+  }
+  globalThis.fetch=async(input,init)=>String(input).endsWith('/v1/payment_methods')?Response.json(methods):Response.json({id:id.replace('TST',''),currency:'BRL',total_amount:'10.00',external_reference:JSON.parse(String(init?.body)).external_reference,integration_data:{application_id:'123'},checkout_url:'https://www.mercadopago.com.br'});
+  await assert.rejects(createOrdersCheckout(1000,'pix','test@example.com',base,config),/Order incompatível/);
+ }finally{globalThis.fetch=old}
+});

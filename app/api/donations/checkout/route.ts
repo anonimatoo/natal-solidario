@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { createOrderBody,createOrderReference,orderIdMatches,validEmail } from '@/lib/orders';
 import { NextResponse } from 'next/server';
 import { parseAmount, makeReference } from '@/lib/security';
 import { appUrl, configuration, mpRequest, checkoutUrl, paymentPreference } from '@/lib/mercadopago';
@@ -8,11 +10,18 @@ export async function POST(req: Request) {
   if(req.headers.get('origin')!==appUrl()) return NextResponse.json({error:'Origem inválida.'},{status:403});
   try {
     if(Number(req.headers.get('content-length')||0)>2048) return NextResponse.json({error:'Requisição muito grande.'},{status:413});
-    const {amount,method}=await req.json();
+    const {amount,method,email}=await req.json();
     const paymentMethods=paymentPreference(method);
     if(!paymentMethods) return NextResponse.json({error:"Selecione Pix ou cartão de crédito."},{status:400});
     const cents=parseAmount(amount);
     if(cents===null) return NextResponse.json({error:'Informe um valor de R$ 10 a R$ 10.000.'},{status:400});
+    if(config.api==='orders'){
+      if(!validEmail(email))return NextResponse.json({error:'Informe um e-mail válido para o recibo do Mercado Pago.'},{status:400});
+      const ref=createOrderReference(cents,config.mode,config.signing!);
+      const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,appUrl()),randomUUID());
+      if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode)||order.currency!=='BRL'||order.external_reference!==ref||String(order.integration_data?.application_id)!==config.application)throw new Error('Order incompatível com o ambiente ou aplicação');
+      return NextResponse.json({url:checkoutUrl(order.checkout_url)});
+    }
     const ref=makeReference(cents,config.mode,config.signing!);
     const base=appUrl();
     const back=(page:string)=>`${base}/doacao/${page}?ref=${encodeURIComponent(ref)}`;

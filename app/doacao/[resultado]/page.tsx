@@ -3,7 +3,8 @@ import {configuration,paymentStatus} from '@/lib/mercadopago';
 export const dynamic='force-dynamic';
 export default async function Result({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){
  const query=await searchParams;
- const id=typeof query.payment_id==='string'?query.payment_id:'';
+ const key=configuration().api==='orders'?'order_id':'payment_id';
+ const id=typeof query[key]==='string'?query[key]:'';
  const ref=typeof query.ref==='string'?query.ref:'';
  let status='unverified';
  if(id&&ref){try{status=await paymentStatus(id,ref)}catch{}}

@@ -27,7 +27,7 @@ export function verifyReference(ref: unknown, secret: string) {
   return {mode:m[1],cents};
 }
 export function verifyWebhook(id: string, requestId: string, signature: string, secret: string, now=Date.now()) {
-  if(!/^\d+$/.test(id) || !requestId || !secret) return false;
+  if(!/^(?:\d{1,24}|ORD[A-Z0-9]{16,45})$/.test(id) || !requestId || !secret) return false;
   const fields = Object.fromEntries(signature.split(',').map(x=>x.trim().split('=')));
   const ts=fields.ts;
   if(!ts || !/^\d{10,13}$/.test(ts) || !fields.v1) return false;

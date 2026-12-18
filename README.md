@@ -14,3 +14,7 @@ Rotacionar credenciais divulgadas; definir MP_PRODUCTION_ACCESS_TOKEN novo na Ve
 
 ## Nova API de Orders (compatibilidade preparada)
 A integração clássica continua como padrão. Para homologar uma nova aplicação Checkout Pro via Orders, configure MP_CHECKOUT_API=orders, MP_ENVIRONMENT=sandbox, MP_ORDERS_APPLICATION_ID (ID da aplicação), MP_ORDERS_TEST_ACCESS_TOKEN (exclusivamente obtido no ambiente Teste do painel), e MP_ORDERS_TEST_WEBHOOK_SECRET. Não confunda tokens APP_USR de teste e produção. A rota cria uma order manual, exige somente e-mail para o comprovante, restringe meios de pagamento, assina uma referência compacta e usa um UUID de idempotência. A resposta deve corresponder ao ambiente e à aplicação. Configure o tópico Order (Mercado Pago) no webhook /api/mercadopago/webhook. Antes de ativar produção, homologue criação de order, pagamento, retorno e assinatura do webhook com credenciais válidas, confirme a conta recebedora e use novo Access Token privado de produção. A disponibilidade dos métodos e o formato das respostas precisam ser confirmados na API; testes locais não substituem homologação real.
+
+### Compatibilidade Kali/Termux
+Os testes compilam TypeScript com a versão local do TypeScript e executam JavaScript
+pelo Node.js, sem depender de suporte nativo a TypeScript. Use `npm ci && npm test`.

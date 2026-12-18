@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseAmount,makeReference,verifyReference,sign,verifyWebhook} from '../lib/security.ts';
+import {checkoutUrl,configuration} from '../lib/mercadopago.ts';
+test('valores válidos em reais',()=>{assert.equal(parseAmount('10'),1000);assert.equal(parseAmount('25,99'),2599);assert.equal(parseAmount('10000'),1000000)});
+test('rejeita valores inválidos e menores que mínimo',()=>{for(const x of ['9.99','0','-10','10e2','1.234','Infinity','10001',10,null])assert.equal(parseAmount(x),null)});
+test('referência assinada não permite alterar valor',()=>{const k='secret'.repeat(8),r=makeReference(2500,'sandbox',k);assert.deepEqual(verifyReference(r,k),{mode:'sandbox',cents:2500});assert.equal(verifyReference(r.replace('.2500.','.1000.'),k),null);assert.equal(verifyReference(r,k+'x'),null)});
+test('webhook exige assinatura e timestamp recentes',()=>{const k='secret',now=Date.now(),ts=String(Math.floor(now/1000)),sig='ts='+ts+',v1='+sign('id:123;request-id:req;ts:'+ts+';',k);assert.equal(verifyWebhook('123','req',sig,k,now),true);assert.equal(verifyWebhook('124','req',sig,k,now),false);assert.equal(verifyWebhook('123','req',sig,k,now+700000),false)});
+test('redirecionamento restrito ao Mercado Pago',()=>{assert.equal(checkoutUrl('https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=1'),'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=1');assert.throws(()=>checkoutUrl('https://mercadopago.com.br.evil.example'));assert.throws(()=>checkoutUrl('http://www.mercadopago.com.br'))});
+test('produção bloqueada sem autorização e responsável',()=>{const vars={...process.env};try{process.env.MP_ENVIRONMENT='production';process.env.MP_PRODUCTION_ACCESS_TOKEN='APP_USR-example';process.env.DONATION_SIGNING_SECRET='x'.repeat(32);process.env.ENABLE_REAL_DONATIONS='false';assert.equal(configuration().ready,false)}finally{process.env=vars}});

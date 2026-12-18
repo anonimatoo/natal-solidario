@@ -1,15 +1,25 @@
 import {randomUUID} from 'node:crypto';
 import { verifyReference,parseAmount } from './security.ts';
-import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference } from './orders.ts';
+import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference,applicationIdFromAccessToken,validApplicationId,orderApplicationId } from './orders.ts';
 export function configuration() {
   const mode=process.env.MP_ENVIRONMENT==='production'?'production':'sandbox';
   const api=process.env.MP_CHECKOUT_API==='orders'?'orders':'preferences';
   const token=mode==='production'?process.env.MP_PRODUCTION_ACCESS_TOKEN:api==='orders'?process.env.MP_ORDERS_TEST_ACCESS_TOKEN:process.env.MP_TEST_ACCESS_TOKEN;
-  const application=api==='orders'?process.env.MP_ORDERS_APPLICATION_ID:undefined;
+  // The seller test app can have a different Client ID from the parent
+  // production app shown in the dashboard. Resolve it from the dedicated test
+  // credential, or an explicitly configured ID for a future token format.
+  const tokenApplication=applicationIdFromAccessToken(token);
+  const explicitTestApplication=validApplicationId(process.env.MP_ORDERS_TEST_APPLICATION_ID);
+  const application=api!=='orders'?undefined:mode==='sandbox'?
+    (explicitTestApplication||tokenApplication):validApplicationId(process.env.MP_ORDERS_APPLICATION_ID);
+  const consistentTestApp=mode!=='sandbox'||api!=='orders'||(
+    (!process.env.MP_ORDERS_TEST_APPLICATION_ID||Boolean(explicitTestApplication))&&
+    (!explicitTestApplication||!tokenApplication||explicitTestApplication===tokenApplication)
+  );
   const webhookSecret=api==='orders'&&mode==='sandbox'?process.env.MP_ORDERS_TEST_WEBHOOK_SECRET:process.env.MP_WEBHOOK_SECRET;
   const signing=process.env.DONATION_SIGNING_SECRET;
   const enabled=mode==='sandbox' || (process.env.ENABLE_REAL_DONATIONS==='true' && Boolean(process.env.CAMPAIGN_RESPONSIBLE?.trim() && process.env.CAMPAIGN_CONTACT?.trim() && process.env.MP_WEBHOOK_SECRET));
-  const ready=Boolean(enabled && !(mode==='sandbox'&&token&&token===process.env.MP_PRODUCTION_ACCESS_TOKEN) && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
+  const ready=Boolean(enabled && consistentTestApp && !(mode==='sandbox'&&token&&token===process.env.MP_PRODUCTION_ACCESS_TOKEN) && token?.startsWith(mode==='sandbox'&&api==='preferences'?'TEST-':'APP_USR-') && signing && signing.length>=32 && (api==='preferences'||Boolean(application)));
   return {mode,api,token,signing,ready,application,webhookSecret} as const;
 }
 export function appUrl() {
@@ -51,6 +61,11 @@ export async function mpRequest(path: string, token: string, body?: unknown, ide
 // The hosted Checkout Pro sandbox can show payment methods that are not
 // reported by /v1/payment_methods for its test seller. Do not gate sandbox
 // order creation on that list. Production keeps its strict restrictions.
+export class OrderApplicationMismatch extends Error{
+ constructor(readonly expectedApplication:string|undefined,readonly returnedApplication:string|undefined){
+  super('order_application_mismatch');
+ }
+}
 export async function createOrdersCheckout(cents:number,method:'pix'|'card',email:string,base:string,config:ReturnType<typeof configuration>){
   if(!config.ready||config.api!=='orders')throw new Error('checkout_not_ready');
   const ref=createOrderReference(cents,config.mode,config.signing!);
@@ -60,7 +75,15 @@ export async function createOrdersCheckout(cents:number,method:'pix'|'card',emai
   if(order.currency!=='BRL')throw new Error('order_currency_mismatch');
   if(order.external_reference!==ref)throw new Error('order_reference_mismatch');
   if(parseAmount(order.total_amount)!==cents)throw new Error('order_amount_mismatch');
-  if(String(order.integration_data?.application_id)!==config.application)throw new Error('order_application_mismatch');
+  let returnedApplication=orderApplicationId(order);
+  // Some create responses may omit integration metadata. Retrieve the same
+  // existing order once, with the same credential, before rejecting it.
+  if(!returnedApplication){
+    const stored=await mpRequest('/v1/orders/'+order.id,config.token!);
+    if(stored.id!==order.id||stored.currency!=='BRL'||stored.external_reference!==ref||parseAmount(stored.total_amount)!==cents)throw new Error('order_reference_mismatch');
+    returnedApplication=orderApplicationId(stored);
+  }
+  if(!config.application||returnedApplication!==config.application)throw new OrderApplicationMismatch(config.application,returnedApplication);
   const url=checkoutUrl(order.checkout_url);
   if(new URL(url).searchParams.get('order_id')!==order.id)throw new Error('URL inválida');
   return url;

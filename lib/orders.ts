@@ -41,10 +41,23 @@ export function createOrderBody(cents:number,method:'pix'|'card',email:string,re
  const total=(cents/100).toFixed(2);
  return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:total,external_reference:ref,payer:{email},items:[{title:'Natal Solidário — Doação',unit_price:total,quantity:1}],config:{online:{success_url:back('aprovada'),pending_url:back('pendente'),failure_url:back('recusada'),auto_return:'approved'},...(notAllowed?.length?{payment_method:{not_allowed_types:notAllowed}}:{})}};
 }
+// The OAuth documentation defines APP_USR tokens as client ID, issuance
+// timestamp, security hash and user ID. Never return/log the token itself.
+export function applicationIdFromAccessToken(token:unknown):string|undefined{
+ if(typeof token!=='string')return undefined;
+ return /^APP_USR-([1-9][0-9]{0,23})-[0-9]{6}-[a-fA-F0-9]{32}-[1-9][0-9]{0,23}$/.exec(token)?.[1];
+}
+export function validApplicationId(value:unknown):string|undefined{
+ const candidate=typeof value==='string'?value:typeof value==='number'&&Number.isSafeInteger(value)?String(value):'';
+ return /^[1-9][0-9]{0,23}$/.test(candidate)?candidate:undefined;
+}
+export function orderApplicationId(order:Record<string,unknown>):string|undefined{
+ const data=order.integration_data;
+ return data&&typeof data==='object'?validApplicationId((data as Record<string,unknown>).application_id):undefined;
+}
 export function classifyOrder(p:Record<string,unknown>,id:string,mode:Mode,secret:string,expected?:string,application?:string){
  const ref=verifyOrderReference(p.external_reference,secret);
- const data=p.integration_data as {application_id?:unknown}|undefined;
- if(!orderIdMatches(id,mode)||p.id!==id||!ref||ref.mode!==mode||(expected&&expected!==p.external_reference)||p.currency!=='BRL'||parseAmount(p.total_amount)!==ref.cents||(application&&String(data?.application_id)!==application))return 'unverified';
+ if(!orderIdMatches(id,mode)||p.id!==id||!ref||ref.mode!==mode||(expected&&expected!==p.external_reference)||p.currency!=='BRL'||parseAmount(p.total_amount)!==ref.cents||(!application||orderApplicationId(p)!==application))return 'unverified';
  if(p.status==='processed'&&p.status_detail==='accredited'&&parseAmount(p.total_paid_amount)===ref.cents)return 'approved';
  if(['failed','canceled','cancelled','expired','refunded','charged_back'].includes(String(p.status)))return 'failed';
  return 'pending';

@@ -26,3 +26,23 @@ A documentação de referência está em https://www.mercadopago.com.br/develope
 
 ### Diagnóstico de identidade (51583a6c)
 A order de homologação foi criada, mas o sistema a rejeitou por divergência de application_id. O sandbox agora valida o Client ID da credencial dedicada de teste, não o ID configurado para produção. Se o retorno da criação não trouxer esse campo, consulta a mesma order com o mesmo token para verificar a identidade. IDs divergentes continuam bloqueados, inclusive na consulta de pagamento. Os logs mostram somente os IDs numéricos não secretos esperados/recebidos em caso de divergência; nunca registram o Access Token. Referência de formato de credencial: https://www.mercadopago.com.br/developers/en/reference/authentication/oauth/_oauth_token/post.
+
+
+## Pix direto em homologação
+O Checkout Pro Orders hospedado pode não mostrar Pix durante a homologação.
+Para disponibilizar o QR Code e Pix Copia e Cola sem depender do catálogo do
+Checkout Pro, o botão Pix usa uma aplicação **separada de Checkout Transparente,
+API Orders** via endpoint oficial. A aplicação de cartão permanece inalterada.
+Crie a nova aplicação no painel, selecione Teste e configure as credenciais novas,
+privadas, na Vercel: MP_PIX_TEST_ACCESS_TOKEN e MP_PIX_TEST_WEBHOOK_SECRET.
+O webhook separado é `https://natal-solidario-familias-2026.vercel.app/api/mercadopago/pix-webhook`,
+evento Order (Mercado Pago), em Teste. O botão só fica disponível se houver
+credencial de teste distinta da aplicação de cartão, assinatura configurada,
+MP_ENVIRONMENT=sandbox e ENABLE_REAL_DONATIONS=false. Não reutilize tokens expostos.
+O cenário oficial utiliza R$50 e titular APRO. O portal oficial de teste do
+Mercado Pago (ticket_url com /sandbox/payments/) apresenta instruções Pix; nunca
+é retornada uma URL real de Pix neste fluxo. O provedor pode aprovar a simulação
+automaticamente; não pague o QR por aplicativo bancário real. O valor não é
+arrecadação. A rotina não habilita Pix direto real.
+Documentação: https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/integration-test/pix
+e https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-integration/websites/pix.

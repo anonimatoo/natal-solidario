@@ -71,9 +71,11 @@ Order em Produção:
 - cartão: https://natal-solidario-familias-2026.vercel.app/api/mercadopago/webhook
 - Pix: https://natal-solidario-familias-2026.vercel.app/api/mercadopago/pix-webhook
 
-As assinaturas de produção devem ser novas, exclusivas de cada app e diferentes
-das assinaturas expostas/anteriores. O código rejeita a reutilização dos valores
-antigos presentes na Vercel e rejeita aplicações de recebedores distintos.
+As assinaturas devem ser rotacionadas e exclusivas de cada app. Se o painel
+fornecer a mesma assinatura renovada para Teste e Produção da própria aplicação,
+configure-a nas duas variáveis correspondentes. Não use assinaturas expostas.
+O código rejeita a assinatura de produção legada, o compartilhamento entre
+aplicações e aplicações de recebedores distintos.
 Não remova a proteção de webhooks. Não coloque segredos em chats, commits ou logs.
 
 Durante a preparação manter ENABLE_REAL_DONATIONS=false e

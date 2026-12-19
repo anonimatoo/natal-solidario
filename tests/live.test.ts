@@ -22,6 +22,8 @@ test('produção: exigência de novas credenciais, mesmo recebedor, assinatura, 
  try{
   Object.assign(process.env,fixtureEnv);
   assert.equal(configuration().ready,true);assert.equal(pixLiveConfiguration().ready,true);
+  Object.assign(process.env,{MP_ORDERS_TEST_WEBHOOK_SECRET:fixtureEnv.MP_ORDERS_LIVE_WEBHOOK_SECRET,MP_PIX_TEST_WEBHOOK_SECRET:fixtureEnv.MP_PIX_LIVE_WEBHOOK_SECRET});
+  assert.equal(configuration().ready,true);assert.equal(pixLiveConfiguration().ready,true);
   for(const change of [
    {ENABLE_REAL_DONATIONS:'false'},
    {PRODUCTION_READINESS_CONFIRMED:'false'},
@@ -32,7 +34,9 @@ test('produção: exigência de novas credenciais, mesmo recebedor, assinatura, 
    {MP_PIX_LIVE_ACCESS_TOKEN:mockToken(pixApp,'11111','f')},
    {MP_PIX_LIVE_ACCESS_TOKEN:cardToken},
    {MP_ORDERS_LIVE_WEBHOOK_SECRET:fixtureEnv.MP_WEBHOOK_SECRET},
-   {MP_PIX_LIVE_WEBHOOK_SECRET:''}
+   {MP_PIX_LIVE_WEBHOOK_SECRET:''},
+   {MP_PIX_TEST_WEBHOOK_SECRET:fixtureEnv.MP_ORDERS_LIVE_WEBHOOK_SECRET},
+   {MP_ORDERS_TEST_WEBHOOK_SECRET:fixtureEnv.MP_PIX_LIVE_WEBHOOK_SECRET}
   ]){
    Object.assign(process.env,fixtureEnv,change);
    assert.equal(configuration().ready,false);assert.equal(pixLiveConfiguration().ready,false);

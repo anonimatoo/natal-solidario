@@ -21,12 +21,16 @@ export function configuration() {
   const signing=process.env.DONATION_SIGNING_SECRET;
   const pixToken=process.env.MP_PIX_LIVE_ACCESS_TOKEN,pixSecret=process.env.MP_PIX_LIVE_WEBHOOK_SECRET;
   const legacyTokens=[process.env.MP_PRODUCTION_ACCESS_TOKEN,process.env.MP_ORDERS_TEST_ACCESS_TOKEN,process.env.MP_TEST_ACCESS_TOKEN,process.env.MP_PIX_TEST_ACCESS_TOKEN].filter(Boolean);
-  const legacySecrets=[process.env.MP_WEBHOOK_SECRET,process.env.MP_ORDERS_TEST_WEBHOOK_SECRET,process.env.MP_PIX_TEST_WEBHOOK_SECRET].filter(Boolean);
+  // Orders webhooks are configured per application. The newly rotated signature
+  // can be the same for test and live within that app, but never across apps
+  // or equal to the retired legacy production signature.
+  const legacySecret=process.env.MP_WEBHOOK_SECRET;
   const seller=sellerIdFromAccessToken(token);
   const liveReady=Boolean(api==='orders'&&process.env.ENABLE_REAL_DONATIONS==='true'&&process.env.PRODUCTION_READINESS_CONFIRMED==='true'&&
     process.env.CAMPAIGN_LEGAL_RESPONSIBLE?.trim()&&process.env.CAMPAIGN_LOCATION?.trim()&&process.env.CAMPAIGN_CONTACT?.trim()&&
     token&&pixToken&&token!==pixToken&&!legacyTokens.includes(token)&&!legacyTokens.includes(pixToken)&&
-    webhookSecret&&pixSecret&&webhookSecret.length>=32&&pixSecret.length>=32&&webhookSecret!==pixSecret&&!legacySecrets.includes(webhookSecret)&&!legacySecrets.includes(pixSecret)&&
+    webhookSecret&&pixSecret&&webhookSecret.length>=32&&pixSecret.length>=32&&webhookSecret!==pixSecret&&webhookSecret!==legacySecret&&pixSecret!==legacySecret&&
+    webhookSecret!==process.env.MP_PIX_TEST_WEBHOOK_SECRET&&pixSecret!==process.env.MP_ORDERS_TEST_WEBHOOK_SECRET&&
     tokenApplication&&tokenApplication===application&&applicationIdFromAccessToken(pixToken)&&applicationIdFromAccessToken(pixToken)!==application&&
     seller&&sellerIdFromAccessToken(pixToken)===seller);
   const enabled=mode==='sandbox'||liveReady;

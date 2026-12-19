@@ -99,7 +99,10 @@ export async function webhook(req: Request) {
   }
 
   const params = new URL(req.url).searchParams;
-  const ids = params.getAll("data.id");
+  const ids = [
+    ...params.getAll("data.id"),
+    ...params.getAll("data_id")
+  ];
   const id = ids.length === 1 ? ids[0] : "";
   const requestId = req.headers.get("x-request-id") || "";
   const signature = req.headers.get("x-signature") || "";

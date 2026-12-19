@@ -385,6 +385,47 @@ test("Pro: rotas bloqueiam origem externa e webhook falso", async (t) => {
 
     assert.equal(validWebhook.status, 200);
 
+    async function signedEvent(query: string) {
+      return webhook(
+        new Request(
+          "https://example.org/api/mercadopago/webhook?" + query,
+          {
+            method: "POST",
+            headers: {
+              "x-request-id": requestId,
+              "x-signature": `ts=${ts},v1=${signature}`
+            },
+            body: JSON.stringify({
+              type: "payment",
+              live_mode: false,
+              data: { id: "123" }
+            })
+          }
+        )
+      );
+    }
+
+    assert.equal(
+      (await signedEvent("data_id=123")).status,
+      200
+    );
+
+    assert.equal(
+      (await signedEvent("data.id=123&data_id=123")).status,
+      401
+    );
+
+    assert.equal(
+      (await signedEvent("data.id=123&data.id=456")).status,
+      401
+    );
+
+    assert.equal(
+      (await signedEvent("data_id=456")).status,
+      401
+    );
+
+
   } finally {
     for (const key of Object.keys(process.env)) {
       if (!(key in previous)) delete process.env[key];

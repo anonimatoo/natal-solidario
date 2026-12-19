@@ -157,6 +157,13 @@ export default function DonationForm({
         Você será redirecionado ao ambiente oficial.
       </p>
 
+      {!sandbox && (
+        <p className="trust">
+          Recebedor no Mercado Pago: RadarLocal Pro.
+          Conta utilizada para arrecadacao desta campanha.
+        </p>
+      )}
+
       {!ready && (
         <p className="notice" role="status">
           Doações temporariamente indisponíveis.

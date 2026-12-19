@@ -1,53 +1,389 @@
-'use client';
-import {useState} from 'react';
-const presets=['10','25','50','100','200'];
-type Method='pix'|'card'|'boleto'|'other';
-export default function DonationForm({ready,sandbox,orders=false,pixTestReady=false,pixLiveReady=false}:{ready:boolean;sandbox:boolean;orders?:boolean;pixTestReady?:boolean;pixLiveReady?:boolean}){
- const [selected,setSelected]=useState(sandbox&&orders&&pixTestReady?'50':'25'),[custom,setCustom]=useState(''),[busy,setBusy]=useState<Method|null>(null),[error,setError]=useState('');
- const [email,setEmail]=useState('');
- const emailValid=!orders||(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email.length<=128);
- const amount=selected==='custom'?custom:selected;
- const number=Number(amount.replace(',','.'));
- const valid=/^\d{1,5}([.,]\d{1,2})?$/.test(amount)&&number>=10&&number<=10000;
- const directPix=sandbox&&orders;
- const pixAvailable=!orders||(sandbox?pixTestReady:pixLiveReady);
- const label=valid?number.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'';
- async function checkout(method:Method){
-  if(!ready||busy||!valid||!emailValid||(method==='pix'&&(!pixAvailable||(directPix&&number!==50))))return;
-  setBusy(method);setError('');
-  try{const r=await fetch('/api/donations/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount,method,...(orders?{email}:{})})});const data=await r.json();if(!r.ok||!data.url)throw new Error(data.error||'Tente novamente.');window.location.assign(data.url);}
-  catch(e){setError(e instanceof Error?e.message:'Tente novamente.');setBusy(null);}
- }
- return <section id="doar" className="donation-card" aria-busy={busy!==null}>
-  <div className="eyebrow text-[#9e332e]">CADA GESTO IMPORTA</div>
-  <h2>Faça uma doação</h2><p>Escolha quanto você deseja contribuir.</p>
-  <div className="amounts">{presets.map(a=><button type="button" key={a} disabled={busy!==null} aria-pressed={selected===a} className={selected===a?'selected':''} onClick={()=>setSelected(a)}>R$ {a}</button>)}<button type="button" disabled={busy!==null} className={selected==='custom'?'selected':''} aria-pressed={selected==='custom'} onClick={()=>setSelected('custom')}>Outro valor</button></div>
-  {selected==='custom'&&<label className="custom">Valor em reais<input disabled={busy!==null} inputMode="decimal" placeholder="Ex.: 75,00" value={custom} onChange={e=>setCustom(e.target.value)} /></label>}
-  <p className="minimum">Doação mínima de R$ 10,00.</p>
-  {orders&&<label className="custom">E-mail para o comprovante<input type="email" autoComplete="email" maxLength={128} disabled={busy!==null} placeholder="seu@email.com" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
-  <h3 className="payment-title">Como você quer doar?</h3>
-  <div className="payment-choice">
-    <button type="button" disabled={!ready||!pixAvailable||!valid||!emailValid||busy!==null||(directPix&&number!==50)} className="payment-button payment-pix" onClick={()=>checkout('pix')}>
-      <span className="payment-symbol pix-symbol" aria-hidden="true"><i/><i/><i/><i/></span>
-      <span className="payment-copy"><strong>{busy==='pix'?'Abrindo checkout…':'Doar via Pix'}</strong><small>{!pixAvailable?'Pix temporariamente indisponível':directPix?'QR Code e Copia e Cola de teste (R$ 50)':'QR Code ou Pix Copia e Cola'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
-    </button>
-    <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-card" onClick={()=>checkout('card')}>
-      <span className="payment-symbol card-symbol" aria-hidden="true"><i/></span>
-      <span className="payment-copy"><strong>{busy==='card'?'Abrindo checkout…':'Doar com cartão de crédito'}</strong><small>{sandbox&&orders?'Selecione cartão de teste no Mercado Pago':'Checkout seguro do Mercado Pago'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
-    </button>
-    <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-boleto" onClick={()=>checkout('boleto')}>
-      <span className="payment-symbol boleto-symbol" aria-hidden="true"><i/></span>
-      <span className="payment-copy"><strong>{busy==='boleto'?'Abrindo checkout…':'Doar com boleto bancário'}</strong><small>{sandbox?'Selecione boleto de teste no Mercado Pago':'Confirmação após compensação'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
-    </button>
-    <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-other" onClick={()=>checkout('other')}>
-      <span className="payment-symbol other-symbol" aria-hidden="true"><i/></span>
-      <span className="payment-copy"><strong>{busy==='other'?'Abrindo checkout…':'Outras formas de pagamento'}</strong><small>Consulte as opções do Mercado Pago</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
-    </button>
-  </div>
-  {directPix&&pixTestReady&&number!==50&&<p className="notice">Selecione R$ 50,00 para testar o cenário oficial do Pix.</p>}
-  {error&&<p role="alert" className="error">{error}</p>}
-  {!ready&&<p role="status" className="notice">Checkout ainda não disponível. Aguarde a liberação.</p>}
-  <div className="trust">Pagamento processado pelo Mercado Pago</div>
-  {sandbox&&<p className="notice">Ambiente de homologação. Não faça pagamentos reais nem use dados de cartão reais. Cartão, boleto e outras opções são testados no Checkout Pro. O Pix direto usa uma integração de teste separada; não pague boletos nem transfira dinheiro real.</p>}
- </section>
+"use client";
+import { useState, useEffect, useRef } from "react";
+import Card from "./Card";
+import type { readOrder } from "../lib/mercadopago";
+type Receipt = Awaited<ReturnType<typeof readOrder>>;
+const methods = {
+  pix: "DOAR VIA PIX",
+  card: "DOAR COM CARTÃO DE CRÉDITO",
+  boleto: "DOAR COM BOLETO",
+};
+type Method = keyof typeof methods;
+const fields = {
+  first_name: "Nome",
+  last_name: "Sobrenome",
+  cpf: "CPF (11 dígitos)",
+  zip_code: "CEP (8 dígitos)",
+  street_name: "Rua",
+  street_number: "Número",
+  neighborhood: "Bairro",
+  city: "Cidade",
+  state: "UF (duas letras maiúsculas)",
+};
+async function request(payload: object): Promise<Receipt> {
+  const r = await fetch("/api/donations/checkout", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw Error(String(r.status));
+  return r.json();
+}
+function Result({ data, sandbox }: { data: Receipt; sandbox: boolean }) {
+  const [receipt, update] = useState(data),
+    [notice, set] = useState(""),
+    [copy, copied] = useState("");
+  const { id, ref, status, qr, image, ticket, line, challenge, expires } =
+    receipt;
+  const pending = status === "pending";
+  useEffect(() => {
+    if (!pending) return;
+    let stop = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await request({ id, ref });
+        if (!stop) {
+          update(result);
+          set("");
+        }
+      } catch {
+        if (!stop)
+          set("Consulta temporariamente indisponível. Não repita o pagamento.");
+      }
+      if (!stop) timer = setTimeout(poll, 12000);
+    }
+    timer = setTimeout(poll, 8000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [id, ref, pending]);
+  const code = qr || line;
+  const expired = expires && Date.parse(expires) <= Date.now();
+  return (
+    <div aria-live="polite">
+      <h3>
+        {status === "approved"
+          ? sandbox
+            ? "Teste aprovado"
+            : "Doação confirmada. Muito obrigado!"
+          : status === "failed"
+            ? "Pagamento recusado ou cancelado"
+            : status === "expired"
+              ? "Cobrança expirada"
+              : "Pagamento pendente"}
+      </h3>
+      {pending && (
+        <>
+          {expires && (
+            <p>Vencimento em {new Date(expires).toLocaleString("pt-BR")}</p>
+          )}
+          {expired ? (
+            <p>Prazo encerrado. Aguardando confirmação.</p>
+          ) : (
+            <>
+              {image && (
+                <img
+                  width="220"
+                  alt="QR Code Pix"
+                  src={"data:image/png;base64," + image}
+                />
+              )}
+              {code && (
+                <>
+                  <textarea
+                    readOnly
+                    aria-label="Código de pagamento"
+                    value={code}
+                  />
+                  <button
+                    className="donate-button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(code);
+                        copied("Copiado!");
+                      } catch {
+                        copied("Selecione e copie o código acima.");
+                      }
+                    }}
+                  >
+                    {qr ? "Copiar código Pix" : "Copiar código do boleto"}
+                  </button>
+                  {copy}
+                </>
+              )}
+              {ticket && (
+                <a
+                  className="donate-button"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={ticket}
+                >
+                  {receipt.method === "pix" ? "Abrir Pix" : "Abrir boleto"}
+                </a>
+              )}
+              {challenge && (
+                <a
+                  className="donate-button"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={challenge}
+                >
+                  Autenticar com o banco
+                </a>
+              )}
+              {!ticket && !code && !challenge && (
+                <p>
+                  Instruções ainda indisponíveis. Aguarde a atualização
+                  automática.
+                </p>
+              )}
+            </>
+          )}
+          <p>
+            {notice ||
+              "Consultando o Mercado Pago automaticamente. Mantenha esta página aberta."}
+          </p>
+        </>
+      )}
+      {!pending && <a href="/">Voltar à campanha</a>}
+    </div>
+  );
+}
+export default function DonationForm({
+  ready,
+  sandbox,
+  publicKey,
+}: {
+  ready: boolean;
+  sandbox: boolean;
+  publicKey: string;
+}) {
+  const [selected, select] = useState("50"),
+    [custom, edit] = useState(""),
+    [email, address] = useState(""),
+    [method, choose] = useState<Method>(),
+    [receipt, show] = useState<Receipt>(),
+    [busy, wait] = useState(false),
+    [error, warn] = useState("");
+  const attempt = useRef(""),
+    lock = useRef(false);
+  const amount = selected === "custom" ? custom : selected,
+    n = Number(amount.replace(",", "."));
+  const valid =
+    ready &&
+    /^\d{1,5}([.,]\d{1,2})?$/.test(amount) &&
+    n >= 10 &&
+    n <= 10000 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  async function submit(kind: Method, extra: object = {}) {
+    if (lock.current) return;
+    lock.current = true;
+    wait(true);
+    warn("");
+    attempt.current ||= crypto.randomUUID();
+    try {
+      show(
+        await request({
+          amount,
+          email,
+          method: kind,
+          attempt: attempt.current,
+          ...extra,
+        }),
+      );
+    } catch (e) {
+      warn(
+        e instanceof Error && e.message === "400"
+          ? "Verifique os dados informados."
+          : e instanceof Error && e.message === "429"
+            ? "Muitas tentativas. Aguarde um minuto."
+            : "Não foi possível verificar a cobrança. Confira o Mercado Pago antes de tentar novamente.",
+      );
+    } finally {
+      lock.current = false;
+      wait(false);
+    }
+  }
+  return (
+    <section id="doar" className="donation-card" aria-busy={busy}>
+      <div className="eyebrow text-[#9e332e]">CADA GESTO IMPORTA</div>
+      <h2>Faça uma doação</h2>
+      {sandbox && (
+        <p className="notice">
+          Homologação • Use apenas dados de teste. Não transfira dinheiro nem
+          pague boletos.
+        </p>
+      )}
+      {receipt ? (
+        <Result data={receipt} sandbox={sandbox} />
+      ) : (
+        <>
+          {!method ? (
+            <>
+              <p>Escolha quanto você deseja contribuir.</p>
+              <div className="amounts">
+                {["10", "20", "50", "100", "200", "custom"].map((a) => (
+                  <button
+                    disabled={busy}
+                    key={a}
+                    className={selected === a ? "selected" : ""}
+                    aria-pressed={selected === a}
+                    onClick={() => select(a)}
+                  >
+                    {a === "custom" ? "Outro valor" : "R$ " + a}
+                  </button>
+                ))}
+              </div>
+              {selected === "custom" && (
+                <label className="custom">
+                  Valor em reais
+                  <input
+                    disabled={busy}
+                    inputMode="decimal"
+                    value={custom}
+                    onChange={(e) => edit(e.target.value)}
+                  />
+                </label>
+              )}
+              <p className="minimum">Doação mínima de R$ 10,00.</p>
+              <label className="custom">
+                E-mail para o comprovante
+                <input
+                  disabled={busy}
+                  type="email"
+                  maxLength={128}
+                  value={email}
+                  onChange={(e) => address(e.target.value)}
+                />
+              </label>
+              <h3 className="payment-title">Como você quer doar?</h3>
+              <div className="payment-choice">
+                {(Object.keys(methods) as Method[]).map((k) => (
+                  <button
+                    key={k}
+                    className={"payment-button payment-" + k}
+                    disabled={
+                      !valid ||
+                      busy ||
+                      (k === "pix" && sandbox && n !== 50) ||
+                      (k === "card" && !publicKey)
+                    }
+                    onClick={() => {
+                      warn("");
+                      if (k === "pix") void submit(k);
+                      else choose(k);
+                    }}
+                  >
+                    <span
+                      className={"payment-symbol " + k + "-symbol"}
+                      aria-hidden
+                    >
+                      <i />
+                      {k === "pix" && (
+                        <>
+                          <i />
+                          <i />
+                          <i />
+                        </>
+                      )}
+                    </span>
+                    <span className="payment-copy">
+                      <strong>{methods[k]}</strong>
+                      <small>
+                        {k === "pix"
+                          ? sandbox
+                            ? "Cenário de teste de R$ 50"
+                            : "QR Code e Pix Copia e Cola"
+                          : k === "card"
+                            ? publicKey
+                              ? "Campos seguros do Mercado Pago"
+                              : "Chave pública indisponível"
+                            : "Confirmação após compensação"}
+                      </small>
+                    </span>
+                    <span aria-hidden>→</span>
+                  </button>
+                ))}
+              </div>
+              {!ready && (
+                <p role="status" className="notice">
+                  Pagamentos indisponíveis. Configuração incompleta.
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <h3>
+                {methods[method]} •{" "}
+                {n.toLocaleString("pt-BR", {
+                  style: "currency",
+                  currency: "BRL",
+                })}
+              </h3>
+              {method === "card" ? (
+                <Card
+                  amount={n}
+                  email={email}
+                  publicKey={publicKey}
+                  submit={(values) => submit("card", values)}
+                />
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submit(
+                      "boleto",
+                      Object.fromEntries(new FormData(e.currentTarget)),
+                    );
+                  }}
+                >
+                  {Object.entries(fields).map(([name, label]) => (
+                    <label key={name} className="custom">
+                      {label}
+                      <input
+                        name={name}
+                        required
+                        maxLength={100}
+                        pattern={
+                          name === "cpf"
+                            ? "[0-9]{11}"
+                            : name === "zip_code"
+                              ? "[0-9]{8}"
+                              : name === "state"
+                                ? "[A-Z]{2}"
+                                : undefined
+                        }
+                      />
+                    </label>
+                  ))}
+                  <button className="donate-button" disabled={busy}>
+                    Emitir boleto
+                  </button>
+                </form>
+              )}
+              <button
+                disabled={busy}
+                onClick={() => {
+                  choose(undefined);
+                  warn("");
+                }}
+              >
+                Voltar
+              </button>
+            </>
+          )}
+          {busy && <p role="status">Processando…</p>}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+      <div className="trust">Pagamento processado pelo Mercado Pago</div>
+    </section>
+  );
 }

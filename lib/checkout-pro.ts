@@ -21,7 +21,7 @@ export function proConfiguration() {
   const signing = e.DONATION_SIGNING_SECRET || "";
 
   const seller = live ? "1405341823" : "3949505896";
-  const application = live ? "6235363148537746" : "931621678466487";
+  const application = live ? "6235363148537746" : "862323236990428";
 
   const tokenIdentity =
     /^(?:APP_USR|TEST)-(\d+)-\d+-[a-zA-Z0-9]+-(\d+)$/.exec(token);

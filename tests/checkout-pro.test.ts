@@ -28,7 +28,7 @@ const config: ProConfig = {
   signing: "a".repeat(64),
   webhookSecret: "b".repeat(64),
   seller: "3949505896",
-  application: "931621678466487",
+  application: "862323236990428",
   publicKey: ""
 };
 
@@ -304,7 +304,7 @@ test("Pro: rotas bloqueiam origem externa e webhook falso", async (t) => {
     ENABLE_REAL_DONATIONS: "false",
     PRODUCTION_READINESS_CONFIRMED: "false",
     MP_PIX_TEST_ACCESS_TOKEN:
-      "APP_USR-931621678466487-123456-abcdef-3949505896",
+      "APP_USR-862323236990428-123456-abcdef-3949505896",
     MP_PIX_TEST_WEBHOOK_SECRET: config.webhookSecret,
     DONATION_SIGNING_SECRET: config.signing,
     APP_URL: "https://example.org"

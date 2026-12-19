@@ -35,6 +35,13 @@ async function body(req: Request) {
   );
 }
 
+// Keep the configured callback origin unchanged; allow the official public
+// campaign alias only in production. Never trust arbitrary Host headers.
+export function isDonationOrigin(origin: string | null, mode: "sandbox" | "production") {
+  return origin === appUrl() ||
+    (mode === "production" && origin === "https://correntesolidaria.vercel.app");
+}
+
 export async function donation(req: Request) {
   const c = proConfiguration();
 
@@ -46,7 +53,7 @@ export async function donation(req: Request) {
   }
 
   if (
-    req.headers.get("origin") !== appUrl() ||
+    !isDonationOrigin(req.headers.get("origin"), c.mode) ||
     !req.headers.get("content-type")
       ?.startsWith("application/json")
   ) {

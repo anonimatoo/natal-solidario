@@ -2,7 +2,18 @@
 
 **Homologação financeira pendente.** Revisão sobre `1dea50c`. Branch `fix/checkout-definitivo-20261219-034648`. Sem autorização para merge ou produção.
 
-## Diagnóstico e alterações
+## Situação em 19/12/2026 • revisão sobre 71bec45
+
+**Redis remoto validado. Mercado Pago ainda bloqueado.** Nenhuma alteração no checkout ou nos 38 testes. A instalação limpa, o typecheck, os 38 testes e o build local passaram. O comando opcional de lint não executou verificações, pois o projeto não tem script de lint.
+
+O [Upstash temporário](https://upstash.com/docs/redis/overall/getstarted) é gratuito por 72 horas. A primeira resposta não foi aproveitada porque o formato divergiu do esperado. A segunda instância foi vinculada à branch de homologação em 19/12/2026 às 04:45:34 UTC. Expiração prevista em **22/12/2026 às 04:45:34 UTC (01:45:34 de Brasília)**. A primeira, sem uso, expira aproximadamente 11 segundos antes. Não houve contratação paga.
+
+- A URL e o token estão em variáveis Sensitive somente no Preview da branch. O teste direto retornou PONG. No [build de validação](https://natal-solidario-2026-7tdut0e2t-clayron-silva-s-projects.vercel.app/) de d208b39, a Vercel registrou REDIS_PREVIEW_OK. O script scripts/check-preview-redis.mjs executou o EVAL do limitador, GET e SET NX EX de deduplicação e verificou a repetição. As chaves isoladas expiram em 120 e 1200 segundos. O teste da 31ª chamada ocorreu no Redis local.
+- O teste de build só acessa Redis com CHECK_PREVIEW_REDIS=true em Preview e exige Orders em sandbox e as duas liberações desativadas. Desativar essa verificação após a homologação evita que a expiração interrompa futuros builds. A aplicação recusa operações quando o Redis configurado falha. Antes do vencimento, substituir as duas variáveis juntas por credenciais válidas de outro banco isolado e reimplantar.
+- A chave pública e o ID de aplicação de teste conferem com os informados. MP_PIX_TEST_ACCESS_TOKEN e MP_PIX_TEST_WEBHOOK_SECRET continuam ausentes no Preview. O segredo de referência está cadastrado. Não se usaram tokens legados ou de produção. Cadastrar os dois segredos renovados como Sensitive no escopo da branch, conforme README, e reimplantar.
+- Pix, QR, cópia, tokenização, emissão de boleto, entrega autenticada e liquidação seguem sem validação oficial. A suíte local usa simulações financeiras. É necessário habilitar entrega compatível com a proteção do Preview antes da prova de webhook externo.
+
+## Histórico de diagnóstico e alterações
 
 O fluxo anterior combinava preferências, Orders manuais hospedadas e Pix separado. A configuração exigia duas aplicações distintas e os webhooks seguiam caminhos diferentes. O erro do CLI no Kali não foi reproduzido nem investigado na máquina do usuário. A execução ocorreu no Cloud com o GitHub.
 
@@ -35,13 +46,13 @@ A validação anterior exigia TEST- e descartava a chave de teste informada. O s
 - Cartão validado na fronteira do Brick com dados simulados. Campos seguros, tokenização, bandeira, parcelas e desafio do emissor precisam de teste integrado.
 - Boleto validado por simulação do formulário e resposta. Emissão, vencimento e compensação pendentes.
 - Webhooks validados localmente por assinaturas simuladas, inclusive eventos adulterados e repetidos. A proteção SSO do Preview pode impedir POSTs externos. Não desativar a proteção de produção.
-- Redis não provisionado no Preview. Contador, falha fechada e repetição de entrega testados com respostas simuladas. A rota de resultado também aplica o limite. Nenhuma liberação financeira recomendada.
+- Na primeira revisão, Redis ainda não estava provisionado no Preview. Contador, falha fechada e repetição de entrega testados com respostas simuladas. A rota de resultado também aplica o limite. Nenhuma liberação financeira recomendada.
 
 ## Revisão de sincronização e homologação sobre 0011281
 
 Reproduzida a ausência da referência de correção em clone GitHub limitado à main. O script scripts/sync-checkout.sh foi executado duas vezes, mantendo o refspec da main e uma única entrada de correção. HEAD e upstream coincidiram. Uma terceira tentativa com arquivo local interrompeu a troca e preservou o arquivo. No clone de trabalho o refspec já cobria todas as branches. A busca explícita e o rastreamento foram configurados sem alterar a main.
 
-A auditoria encontrou MP_ORDERS_APPLICATION_ID divergente no Preview geral. Foi aplicado o ID público esperado apenas à branch. APP_URL e os dados públicos de teste foram conferidos. As chaves e tokens de produção permanecem fora do checkout sandbox. Os dois segredos de teste e as duas variáveis Upstash continuam pendentes no Preview. O procedimento único consta no README.
+A auditoria encontrou MP_ORDERS_APPLICATION_ID divergente no Preview geral. Foi aplicado o ID público esperado apenas à branch. APP_URL e os dados públicos de teste foram conferidos. As chaves e tokens de produção permanecem fora do checkout sandbox. Naquela revisão faltavam os dois segredos de teste e as duas variáveis Upstash. O procedimento único consta no README.
 
 lib/mercadopago.ts passou a validar o UUID v4, o ambiente da referência antes da consulta e live_mode quando fornecido. lib/routes.ts recusa IDs ambíguos e eventos de outro ambiente. Os 34 casos anteriores e quatro novos em tests/checkout.test.ts passaram. npm ci, typecheck e build passaram. O comando opcional de lint não encontrou script.
 

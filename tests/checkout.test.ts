@@ -383,3 +383,62 @@ test("limite compartilhado e deduplicação após validação, sem IP em claro",
     process.env = original;
   }
 });
+test("chave idempotente requer UUID v4 de tentativa", () => {
+  for (const attempt of ["-".repeat(36), "a".repeat(36), ""]) {
+    assert.throws(() => checkout({ ...input, attempt }, c));
+  }
+});
+test("ordem marcada como real não passa em sandbox", async () => {
+  mock({ ...order, live_mode: true });
+  await assert.rejects(readOrder(id));
+});
+test("webhook aceita parâmetro oficial da Vercel sem dispensar HMAC e rejeita IDs ambíguos", async () => {
+  const ts = String(Date.now());
+  const signature =
+    "ts=" +
+    ts +
+    ",v1=" +
+    sign(
+      "id:" + id.toLowerCase() + ";request-id:req;ts:" + ts + ";",
+      c.webhookSecret,
+    );
+  let reads = 0;
+  global.fetch = async () => {
+    reads++;
+    return Response.json(order);
+  };
+  const send = (sig: string, extra = "", live = false) =>
+    webhook(
+      new Request(
+        "https://example.invalid/api/mercadopago/pix-webhook?x-vercel-protection-bypass=fixture&data.id=" +
+          id +
+          extra,
+        {
+          method: "POST",
+          headers: { "x-signature": sig, "x-request-id": "req" },
+          body: JSON.stringify({
+            type: "order",
+            data: { id },
+            live_mode: live,
+          }),
+        },
+      ),
+    );
+  assert.equal((await send("")).status, 401);
+  assert.equal((await send(signature, "&data.id=" + id)).status, 401);
+  assert.equal((await send(signature, "", true)).status, 400);
+  assert.equal((await send(signature)).status, 200);
+  assert.equal(reads, 1);
+});
+test("referência de produção é recusada antes de consultar em sandbox", async () => {
+  let reads = 0;
+  global.fetch = async () => {
+    reads++;
+    return Response.json(order);
+  };
+  const { createOrderReference } = await import("../lib/orders.ts");
+  await assert.rejects(
+    readOrder(id, createOrderReference(5000, "production", c.signing)),
+  );
+  assert.equal(reads, 0);
+});

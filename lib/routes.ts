@@ -69,7 +69,8 @@ export async function donation(req: Request) {
 }
 export async function webhook(req: Request) {
   const c = configuration(),
-    id = new URL(req.url).searchParams.get("data.id") || "";
+    ids = new URL(req.url).searchParams.getAll("data.id"),
+    id = ids.length === 1 ? ids[0] : "";
   if (!c.ready) return new Response(null, { status: 503 });
   if (
     !orderIdMatches(id, c.mode) ||
@@ -86,6 +87,8 @@ export async function webhook(req: Request) {
     if (
       b?.type !== "order" ||
       b.data?.id !== id ||
+      (b.live_mode !== undefined &&
+        b.live_mode !== (c.mode === "production")) ||
       (b.user_id !== undefined && String(b.user_id) !== c.seller) ||
       (b.application_id !== undefined &&
         String(b.application_id) !== c.application)

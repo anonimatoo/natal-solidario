@@ -36,3 +36,15 @@ A validação anterior exigia TEST- e descartava a chave de teste informada. O s
 - Boleto validado por simulação do formulário e resposta. Emissão, vencimento e compensação pendentes.
 - Webhooks validados localmente por assinaturas simuladas, inclusive eventos adulterados e repetidos. A proteção SSO do Preview pode impedir POSTs externos. Não desativar a proteção de produção.
 - Redis não provisionado no Preview. Contador, falha fechada e repetição de entrega testados com respostas simuladas. A rota de resultado também aplica o limite. Nenhuma liberação financeira recomendada.
+
+## Revisão de sincronização e homologação sobre 0011281
+
+Reproduzida a ausência da referência de correção em clone GitHub limitado à main. O script scripts/sync-checkout.sh foi executado duas vezes, mantendo o refspec da main e uma única entrada de correção. HEAD e upstream coincidiram. Uma terceira tentativa com arquivo local interrompeu a troca e preservou o arquivo. No clone de trabalho o refspec já cobria todas as branches. A busca explícita e o rastreamento foram configurados sem alterar a main.
+
+A auditoria encontrou MP_ORDERS_APPLICATION_ID divergente no Preview geral. Foi aplicado o ID público esperado apenas à branch. APP_URL e os dados públicos de teste foram conferidos. As chaves e tokens de produção permanecem fora do checkout sandbox. Os dois segredos de teste e as duas variáveis Upstash continuam pendentes no Preview. O procedimento único consta no README.
+
+lib/mercadopago.ts passou a validar o UUID v4, o ambiente da referência antes da consulta e live_mode quando fornecido. lib/routes.ts recusa IDs ambíguos e eventos de outro ambiente. Os 34 casos anteriores e quatro novos em tests/checkout.test.ts passaram. npm ci, typecheck e build passaram. O comando opcional de lint não encontrou script.
+
+Redis 8.0.2 local, isolado em socket Unix, executou os comandos reais via adaptador de teste no lugar do transporte REST. Duas instâncias do módulo compartilharam o limite de 30 chamadas e a 31ª retornou 429. A gravação SET NX, a leitura cruzada e os prazos de 120 e 1200 segundos foram confirmados. Não equivale a validar a rede do Upstash ou a persistência da Vercel.
+
+O parâmetro oficial da Vercel foi testado localmente com assinatura válida e inválida. A camada de proteção externa é independente do HMAC. Nenhuma exceção global foi aplicada. A validação financeira real dos três métodos continua pendente.

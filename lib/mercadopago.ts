@@ -248,7 +248,10 @@ export function checkout(input: Input, c: Config) {
     cents = parseAmount(input.amount);
   if (!c.ready || !validDonationMethod(method) || !validEmail(email) || !cents)
     throw new TypeError();
-  const attempt = field(input.attempt, /^[a-f0-9-]{36}$/);
+  const attempt = field(
+    input.attempt,
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+  );
   const key = sign(c.mode + attempt, c.signing);
   const ref = createOrderReference(cents, c.mode, c.signing, key.slice(0, 20));
   const total = (cents / 100).toFixed(2),
@@ -342,7 +345,7 @@ export async function readOrder(
     !c.ready ||
     typeof id !== "string" ||
     !orderIdMatches(id, c.mode) ||
-    (ref !== undefined && !verifyOrderReference(ref, c.signing))
+    (ref !== undefined && verifyOrderReference(ref, c.signing)?.mode !== c.mode)
   )
     throw Error();
   const o = await mpRequest("/v1/orders/" + id, c.token);
@@ -361,6 +364,7 @@ export async function readOrder(
   if (
     state === "unverified" ||
     String(o.user_id) !== c.seller ||
+    (o.live_mode !== undefined && o.live_mode !== (c.mode === "production")) ||
     o.type !== "online" ||
     o.processing_mode !== "automatic" ||
     (o.country_code && o.country_code !== "BRA") ||

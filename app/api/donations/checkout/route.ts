@@ -1,1 +1,1 @@
-export { donation as POST } from "@/lib/routes";
+export { donation as POST } from "@/lib/pro-routes";

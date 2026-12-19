@@ -1,7 +1,8 @@
 import Image from 'next/image';
 import DonationForm from '@/components/DonationForm';
 import Share from '@/components/Share';
-import {appUrl,configuration} from '@/lib/mercadopago';
+import {appUrl} from '@/lib/mercadopago';
+import {proConfiguration as configuration} from '@/lib/checkout-pro';
 export const dynamic='force-dynamic';
 export default function Home(){
  const config=configuration(),sandbox=config.mode==='sandbox';

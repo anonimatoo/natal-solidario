@@ -4,7 +4,7 @@ if (env.VERCEL_ENV === "preview" && env.CHECK_PREVIEW_REDIS === "true") {
   try {
     if (
       env.MP_ENVIRONMENT !== "sandbox" ||
-      env.MP_CHECKOUT_API !== "orders" ||
+      env.MP_CHECKOUT_API !== "checkout_pro" ||
       env.ENABLE_REAL_DONATIONS !== "false" ||
       env.PRODUCTION_READINESS_CONFIRMED !== "false" ||
       !env.UPSTASH_REDIS_REST_URL ||

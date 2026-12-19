@@ -345,44 +345,125 @@ test("sandbox recusa token de outra conta ou aplicação mesmo com ID configurad
     process.env = original;
   }
 });
-test("limite compartilhado e deduplicação após validação, sem IP em claro", async () => {
-  const original = { ...process.env },
-    before = global.fetch;
+test("Neon: limite compartilhado e deduplicacao sem IP em claro", async () => {
+  const original = { ...process.env };
+  const before = global.fetch;
+
   try {
-    const headers = new Headers({ "x-vercel-forwarded-for": "192.0.2.1" });
-    const live = { ...c, mode: "production" as const };
-    delete process.env.UPSTASH_REDIS_REST_URL;
+    const headers = new Headers({
+      "x-vercel-forwarded-for": "192.0.2.1"
+    });
+
+    const live = {
+      ...c,
+      mode: "production" as const
+    };
+
+    delete process.env.DATABASE_URL;
+
     assert.equal(await limit(headers, live), 503);
-    process.env.UPSTASH_REDIS_REST_URL = "https://fixture.upstash.io";
-    process.env.UPSTASH_REDIS_REST_TOKEN = "fixture";
+
+    process.env.DATABASE_URL =
+      "postgresql://fixture:fixture@fixture.neon.tech/neondb?sslmode=require";
+
     let count = 29;
-    const seen = new Set();
+    const seen = new Set<string>();
+
+    function response(
+      name: string,
+      type: number,
+      rows: string[][]
+    ) {
+      return Response.json({
+        command: "SELECT",
+        rowCount: rows.length,
+        rows,
+        fields: [{
+          name,
+          dataTypeID: type,
+          tableID: 0,
+          columnID: 0,
+          dataTypeSize: -1,
+          dataTypeModifier: -1,
+          format: "text"
+        }]
+      });
+    }
+
     global.fetch = async (_, opts) => {
       const body = String(opts?.body);
-      assert.doesNotMatch(body, /192\.0\.2\.1/);
-      const [cmd, key] = JSON.parse(body);
-      if (cmd === "EVAL") return Response.json({ result: ++count });
-      if (cmd === "SET") {
-        seen.add(key);
-        return Response.json({ result: "OK" });
+
+      assert.doesNotMatch(body, /192[.]0[.]2[.]1/);
+
+      const { query, params } = JSON.parse(body);
+
+      const key = String(params[0]);
+
+      if (query.includes("INSERT INTO natal_solidario.rate_limits")) {
+        return response("hits", 20, [[String(++count)]]);
       }
-      return Response.json({ result: seen.has(key) ? "1" : null });
+
+      if (query.includes("INSERT INTO natal_solidario.webhook_events")) {
+        if (seen.has(key)) {
+          return response("event_key", 25, []);
+        }
+
+        seen.add(key);
+
+        return response("event_key", 25, [[key]]);
+      }
+
+      if (query.includes("SELECT event_key")) {
+        return response(
+          "event_key",
+          25,
+          seen.has(key) ? [[key]] : []
+        );
+      }
+
+      throw Error("Consulta inesperada");
     };
+
     assert.equal(await limit(headers, live), 0);
     assert.equal(await limit(headers, live), 429);
-    assert.equal(await notification(c, id, "first"), false);
-    await notification(c, id, "first", true);
-    assert.equal(await notification(c, id, "first"), true);
-    assert.equal(await notification(c, id, "second"), false);
+
+    assert.equal(
+      await notification(c, id, "first"),
+      false
+    );
+
+    assert.equal(
+      await notification(c, id, "first", true),
+      false
+    );
+
+    assert.equal(
+      await notification(c, id, "first", true),
+      true
+    );
+
+    assert.equal(
+      await notification(c, id, "first"),
+      true
+    );
+
+    assert.equal(
+      await notification(c, id, "second"),
+      false
+    );
+
     global.fetch = async () => {
-      throw Error();
+      throw Error("Database unavailable");
     };
+
     assert.equal(await limit(headers, c), 503);
+
   } finally {
     global.fetch = before;
     process.env = original;
   }
 });
+
 test("chave idempotente requer UUID v4 de tentativa", () => {
   for (const attempt of ["-".repeat(36), "a".repeat(36), ""]) {
     assert.throws(() => checkout({ ...input, attempt }, c));

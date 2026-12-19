@@ -27,6 +27,7 @@ export function proConfiguration() {
     /^(?:APP_USR|TEST)-(\d+)-\d+-[a-zA-Z0-9]+-(\d+)$/.exec(token);
 
   const identityValid =
+    (!live || token.startsWith("APP_USR-")) &&
     tokenIdentity?.[1] === application &&
     tokenIdentity?.[2] === seller;
 
@@ -37,8 +38,7 @@ export function proConfiguration() {
       Boolean(e.CAMPAIGN_LEGAL_RESPONSIBLE?.trim()) &&
       Boolean(e.CAMPAIGN_CONTACT?.trim()) &&
       Boolean(e.CAMPAIGN_LOCATION?.trim()) &&
-      Boolean(e.UPSTASH_REDIS_REST_URL) &&
-      Boolean(e.UPSTASH_REDIS_REST_TOKEN)
+      Boolean(e.DATABASE_URL?.trim())
     : e.MP_ENVIRONMENT === "sandbox" &&
       e.ENABLE_REAL_DONATIONS === "false" &&
       e.PRODUCTION_READINESS_CONFIRMED === "false";

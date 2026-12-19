@@ -316,8 +316,8 @@ test("Pro: rotas bloqueiam origem externa e webhook falso", async (t) => {
     Object.assign(process.env, env);
 
     delete process.env.VERCEL_ENV;
-    delete process.env.UPSTASH_REDIS_REST_URL;
-    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.DATABASE_URL;
+
     delete process.env.MP_PIX_LIVE_ACCESS_TOKEN;
 
     assert.equal(proConfiguration().ready, true);

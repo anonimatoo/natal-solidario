@@ -1,9 +1,9 @@
 'use client';
 import {useState} from 'react';
 const presets=['10','25','50','100','200'];
-type Method='pix'|'card';
+type Method='pix'|'card'|'boleto'|'other';
 export default function DonationForm({ready,sandbox,orders=false,pixTestReady=false,pixLiveReady=false}:{ready:boolean;sandbox:boolean;orders?:boolean;pixTestReady?:boolean;pixLiveReady?:boolean}){
- const [selected,setSelected]=useState('25'),[custom,setCustom]=useState(''),[busy,setBusy]=useState<Method|null>(null),[error,setError]=useState('');
+ const [selected,setSelected]=useState(sandbox&&orders&&pixTestReady?'50':'25'),[custom,setCustom]=useState(''),[busy,setBusy]=useState<Method|null>(null),[error,setError]=useState('');
  const [email,setEmail]=useState('');
  const emailValid=!orders||(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email.length<=128);
  const amount=selected==='custom'?custom:selected;
@@ -35,11 +35,19 @@ export default function DonationForm({ready,sandbox,orders=false,pixTestReady=fa
       <span className="payment-symbol card-symbol" aria-hidden="true"><i/></span>
       <span className="payment-copy"><strong>{busy==='card'?'Abrindo checkout…':'Doar com cartão de crédito'}</strong><small>{sandbox&&orders?'Selecione cartão de teste no Mercado Pago':'Checkout seguro do Mercado Pago'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
     </button>
+    <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-boleto" onClick={()=>checkout('boleto')}>
+      <span className="payment-symbol boleto-symbol" aria-hidden="true"><i/></span>
+      <span className="payment-copy"><strong>{busy==='boleto'?'Abrindo checkout…':'Doar com boleto bancário'}</strong><small>{sandbox?'Selecione boleto de teste no Mercado Pago':'Confirmação após compensação'}</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
+    </button>
+    <button type="button" disabled={!ready||!valid||!emailValid||busy!==null} className="payment-button payment-other" onClick={()=>checkout('other')}>
+      <span className="payment-symbol other-symbol" aria-hidden="true"><i/></span>
+      <span className="payment-copy"><strong>{busy==='other'?'Abrindo checkout…':'Outras formas de pagamento'}</strong><small>Consulte as opções do Mercado Pago</small></span><span className="payment-price">{label}<span aria-hidden="true"> →</span></span>
+    </button>
   </div>
   {directPix&&pixTestReady&&number!==50&&<p className="notice">Selecione R$ 50,00 para testar o cenário oficial do Pix.</p>}
   {error&&<p role="alert" className="error">{error}</p>}
   {!ready&&<p role="status" className="notice">Checkout ainda não disponível. Aguarde a liberação.</p>}
   <div className="trust">Pagamento processado pelo Mercado Pago</div>
-  {sandbox&&<p className="notice">Ambiente de homologação. Não faça pagamentos reais nem use dados de cartão reais. Cartão é testado no Checkout Pro. O Pix direto usa uma integração de teste separada; não transfira dinheiro real.</p>}
+  {sandbox&&<p className="notice">Ambiente de homologação. Não faça pagamentos reais nem use dados de cartão reais. Cartão, boleto e outras opções são testados no Checkout Pro. O Pix direto usa uma integração de teste separada; não pague boletos nem transfira dinheiro real.</p>}
  </section>
 }

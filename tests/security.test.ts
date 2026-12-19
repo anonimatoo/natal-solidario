@@ -9,7 +9,7 @@ test('webhook exige assinatura e timestamp recentes',()=>{const k='secret',now=D
 test('redirecionamento restrito ao Mercado Pago',()=>{assert.equal(checkoutUrl('https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=1'),'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=1');assert.throws(()=>checkoutUrl('https://mercadopago.com.br.evil.example'));assert.throws(()=>checkoutUrl('http://www.mercadopago.com.br'))});
 test('produção bloqueada sem autorização e responsável',()=>{const vars={...process.env};try{process.env.MP_ENVIRONMENT='production';process.env.MP_PRODUCTION_ACCESS_TOKEN='APP_USR-example';process.env.DONATION_SIGNING_SECRET='x'.repeat(32);process.env.ENABLE_REAL_DONATIONS='false';assert.equal(configuration().ready,false)}finally{process.env=vars}});
 
-test('Pix e cartão têm preferências distintas e rejeitam métodos inválidos',()=>{const pix=paymentPreference('pix')!;const card=paymentPreference('card')!;assert.ok(pix.excluded_payment_types.some(x=>x.id==='credit_card'));assert.ok(!pix.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(card.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(!card.excluded_payment_types.some(x=>x.id==='credit_card'));assert.equal(paymentPreference('boleto'),null);assert.equal(paymentPreference(undefined),null)});
+test('Pix e cartão têm preferências distintas e rejeitam métodos inválidos',()=>{const pix=paymentPreference('pix')!;const card=paymentPreference('card')!;assert.ok(pix.excluded_payment_types.some(x=>x.id==='credit_card'));assert.ok(!pix.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(card.excluded_payment_types.some(x=>x.id==='bank_transfer'));assert.ok(!card.excluded_payment_types.some(x=>x.id==='credit_card'));assert.ok(paymentPreference('boleto')!.excluded_payment_types.some(x=>x.id==='credit_card'));assert.ok(!paymentPreference('boleto')!.excluded_payment_types.some(x=>x.id==='ticket'));assert.deepEqual(paymentPreference('other')!.excluded_payment_types,[]);assert.equal(paymentPreference('invalid'),null);assert.equal(paymentPreference(undefined),null)});
 
 import {createOrderReference,verifyOrderReference,createOrderBody,classifyOrder,orderExcludedTypes,applicationIdFromAccessToken,orderApplicationId} from '../lib/orders.ts';
 test('Orders: referência curta, assinada e sem caracteres inválidos',()=>{const key='x'.repeat(32);const ref=createOrderReference(1000,'sandbox',key);assert.ok(ref.length<=64);assert.match(ref,/^[A-Za-z0-9_-]+$/);assert.deepEqual(verifyOrderReference(ref,key),{mode:'sandbox',cents:1000});assert.equal(verifyOrderReference(ref.replace('_1000_','_9000_'),key),null)});
@@ -22,11 +22,11 @@ test('diagnóstico não registra e-mail, token, valores ou mensagem original',()
 test('HTTP 400 é diagnóstico estruturado sem segredo',async()=>{const old=globalThis.fetch;try{globalThis.fetch=async()=>new Response(JSON.stringify({errors:[{code:'required_properties',message:'payer.email missing'}]}),{status:400});await assert.rejects(mpRequest('/v1/orders','fake-token',{}),e=>e instanceof MercadoPagoError&&e.status===400&&e.operation==='create_order'&&e.diagnostics.codes.includes('required_properties')&&!JSON.stringify(e).includes('fake-token'))}finally{globalThis.fetch=old}});
 test('sandbox não aceita token igual ao de produção',()=>{const vars={...process.env};try{Object.assign(process.env,{MP_ENVIRONMENT:'sandbox',MP_CHECKOUT_API:'orders',MP_ORDERS_TEST_ACCESS_TOKEN:'APP_USR-example',MP_PRODUCTION_ACCESS_TOKEN:'APP_USR-example',MP_ORDERS_APPLICATION_ID:'123',DONATION_SIGNING_SECRET:'x'.repeat(32),ENABLE_REAL_DONATIONS:'false'});assert.equal(configuration().ready,false)}finally{process.env=vars}});
 
-test('checkout Orders: fluxo Pix e cartão completo simulado, sem rede',async()=>{
+test('checkout Orders: fluxo Pix, cartão, boleto e outras opções simulado, sem rede',async()=>{
  const old=globalThis.fetch,config={mode:'sandbox',api:'orders',ready:true,token:'fake-token',signing:'x'.repeat(32),application:'123',webhookSecret:'fake'} as const;
  const id='ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9',base='https://example.com';
  try{
-  for(const method of ['pix','card'] as const){
+  for(const method of ['pix','card','boleto','other'] as const){
    let calls=0;
    globalThis.fetch=async(input,init)=>{
     calls++;
@@ -48,7 +48,7 @@ test('checkout Orders: fluxo Pix e cartão completo simulado, sem rede',async()=
 });
 
 test('regressão 973a760c: sandbox não aborta quando catálogo de meios não está disponível',()=>{
- for(const method of ['pix','card'] as const){
+ for(const method of ['pix','card','boleto','other'] as const){
   const body=createOrderBody(2500,method,'buyer@example.com','ref','https://example.com');
   assert.equal(body.total_amount,'25.00');assert.equal(body.processing_mode,'manual');
   assert.ok(!('payment_method' in body.config));
@@ -111,4 +111,23 @@ test('Orders: criação e confirmação exigem identidade numérica válida; sem
   assert.equal(classifyOrder(p,id,'sandbox',config.signing,ref),'unverified');
   assert.equal(classifyOrder(p,id,'sandbox',config.signing,ref,'123'),'approved');
  }finally{globalThis.fetch=old}
+});
+
+test('Boleto e outras formas usam Checkout Pro, com o valor e retorno originais',()=>{
+ const boleto=createOrderBody(2575,'boleto','test@example.com','ref','https://example.com',methods);
+ assert.equal(boleto.total_amount,'25.75');
+ assert.deepEqual(boleto.config.payment_method?.not_allowed_types,['bank_transfer','credit_card']);
+ assert.match(boleto.config.online.pending_url,/pendente/);
+ assert.throws(()=>orderExcludedTypes('boleto',methods.filter(m=>m.payment_type_id!=='ticket')),/payment_method_unavailable/);
+ const other=createOrderBody(2575,'other','test@example.com','ref','https://example.com',methods);
+ assert.equal(other.config.payment_method,undefined);
+ assert.equal(createOrderBody(2575,'boleto','test@example.com','ref','https://example.com').config.payment_method,undefined);
+});
+test('Boleto pendente ou parcial não é doação confirmada',()=>{
+ const signed=createOrderReference(2575,'production','x'.repeat(32));
+ const id='ORD01KS5AJ6HTK2HRQ3XJ3C2JCKP9';
+ const p={id,currency:'BRL',external_reference:signed,total_amount:'25.75',total_paid_amount:'0.00',integration_data:{application_id:'123'},status:'action_required',status_detail:'waiting_payment'};
+ assert.equal(classifyOrder(p,id,'production','x'.repeat(32),signed,'123'),'pending');
+ assert.notEqual(classifyOrder({...p,status:'processed',status_detail:'accredited',total_paid_amount:'10.00'},id,'production','x'.repeat(32),signed,'123'),'approved');
+ assert.equal(classifyOrder({...p,status:'processed',status_detail:'accredited',total_paid_amount:'25.75'},id,'production','x'.repeat(32),signed,'123'),'approved');
 });

@@ -84,3 +84,11 @@ identidade/autorização do responsável, verificação da conta recebedora, da
 titularidade da campanha e homologação ponta a ponta de Pix e cartão com
 credenciais novas. Os testes automatizados usam respostas simuladas, não criam
 cobranças reais, e não substituem a homologação externa.
+
+
+## Modalidades de doação
+- Pix: Checkout Transparente Orders, gera ticket oficial com QR Code e Copia e Cola.
+- Cartão e boleto: Checkout Pro Orders hospedado permite ao Mercado Pago coletar os dados de pagamento. Em produção, os botões dedicados exigem que a modalidade esteja no catálogo do recebedor.
+- Outras formas: abre Checkout Pro sem filtros, com os métodos que o Mercado Pago disponibilizar à conta e ao ambiente.
+- O boleto pode continuar pendente até a compensação. O site não valida doações pela URL de retorno; consulta a order e exige o valor integral acreditado.
+- Em homologação, não pague boleto nem QR Code com dinheiro real; teste o boleto no checkout hospedado com dados fictícios. A criação de uma order de teste diretamente no painel/API não comprova o fluxo do site.

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import { verifyReference,parseAmount } from './security.ts';
-import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference,applicationIdFromAccessToken,validApplicationId,orderApplicationId,sellerIdFromAccessToken } from './orders.ts';
+import { classifyOrder, orderIdMatches, createOrderBody,createOrderReference,applicationIdFromAccessToken,validApplicationId,orderApplicationId,sellerIdFromAccessToken,type DonationMethod } from './orders.ts';
 export function configuration() {
   const mode=process.env.MP_ENVIRONMENT==='production'?'production':'sandbox';
   const api=process.env.MP_CHECKOUT_API==='orders'?'orders':'preferences';
@@ -81,10 +81,10 @@ export class OrderApplicationMismatch extends Error{
   super('order_application_mismatch');
  }
 }
-export async function createOrdersCheckout(cents:number,method:'pix'|'card',email:string,base:string,config:ReturnType<typeof configuration>){
+export async function createOrdersCheckout(cents:number,method:DonationMethod,email:string,base:string,config:ReturnType<typeof configuration>){
   if(!config.ready||config.api!=='orders')throw new Error('checkout_not_ready');
   const ref=createOrderReference(cents,config.mode,config.signing!);
-  const methods=config.mode==='production'?await mpRequest('/v1/payment_methods',config.token!):undefined;
+  const methods=config.mode==='production'&&method!=='other'?await mpRequest('/v1/payment_methods',config.token!):undefined;
   const order=await mpRequest('/v1/orders',config.token!,createOrderBody(cents,method,email,ref,base,methods),randomUUID());
   if(typeof order.id!=='string'||!orderIdMatches(order.id,config.mode))throw new Error('order_environment_mismatch');
   if(config.mode==='production'&&order.user_id!==undefined&&String(order.user_id)!==sellerIdFromAccessToken(config.token))throw new Error('order_seller_mismatch');
@@ -134,5 +134,7 @@ export function paymentPreference(method: unknown) {
   // são restringidos pela preferência do pagamento escolhida pelo doador.
   if(method==='pix') return {excluded_payment_types:['credit_card','debit_card','prepaid_card','ticket','atm','digital_currency'].map(id=>({id}))};
   if(method==='card') return {excluded_payment_types:['bank_transfer','debit_card','prepaid_card','ticket','atm','digital_currency'].map(id=>({id}))};
+  if(method==='boleto') return {excluded_payment_types:['credit_card','debit_card','prepaid_card','bank_transfer','atm','digital_currency','account_money'].map(id=>({id}))};
+  if(method==='other') return {excluded_payment_types:[]};
   return null;
 }

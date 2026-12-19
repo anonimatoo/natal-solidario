@@ -110,3 +110,27 @@ test('Pix produção consulta a mesma order quando criação omite metadados',as
   assert.equal(created,1);assert.equal(read,1);
  }finally{globalThis.fetch=original}
 });
+
+test('boleto produção e outras opções usam o checkout do mesmo recebedor',async()=>{
+ const previous={...process.env},original=globalThis.fetch;
+ try{
+  Object.assign(process.env,fixtureEnv);
+  const config=configuration();
+  for(const method of ['boleto','other'] as const){
+   let reads=0,posts=0;
+   globalThis.fetch=async(input,init)=>{
+    if(String(input).endsWith('/v1/payment_methods')){
+     reads++;return Response.json([{id:'visa',payment_type_id:'credit_card',status:'active'},{id:'bolbradesco',payment_type_id:'ticket',status:'active'}]);
+    }
+    posts++;
+    const b=JSON.parse(String(init?.body));assert.equal(b.total_amount,'25.75');
+    if(method==='boleto')assert.deepEqual(b.config.payment_method.not_allowed_types,['credit_card']);
+    else assert.equal(b.config.payment_method,undefined);
+    return Response.json({id:liveId,user_id:seller,currency:'BRL',total_amount:'25.75',external_reference:b.external_reference,integration_data:{application_id:cardApp},checkout_url:'https://www.mercadopago.com.br/checkout/v1/redirect?order_id='+liveId});
+   };
+   assert.match(await createOrdersCheckout(2575,method,'test@example.com','https://example.com',config),/order_id=ORD/);
+   assert.equal(reads,method==='boleto'?1:0);
+   assert.equal(posts,1);
+  }
+ }finally{process.env=previous;globalThis.fetch=original}
+});

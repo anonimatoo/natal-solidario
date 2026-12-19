@@ -25,6 +25,10 @@ test('Pix: credencial de teste separada e webhook são obrigatórios; produção
   Object.assign(process.env,{MP_ENVIRONMENT:'sandbox',MP_CHECKOUT_API:'orders',ENABLE_REAL_DONATIONS:'false',DONATION_SIGNING_SECRET:secret,MP_ORDERS_TEST_ACCESS_TOKEN:'APP_USR-777-010100-'+ 'a'.repeat(32)+'-1234',MP_PIX_TEST_ACCESS_TOKEN:token,MP_PIX_TEST_WEBHOOK_SECRET:'test-hook'});
   delete process.env.MP_ORDERS_TEST_APPLICATION_ID;
   assert.equal(pixTestConfiguration().ready,true);
+  const oldProduction=process.env.MP_PRODUCTION_ACCESS_TOKEN;
+  process.env.MP_PRODUCTION_ACCESS_TOKEN='APP_USR-999-010100-'+'c'.repeat(32)+'-123456';
+  assert.equal(pixTestConfiguration().ready,false);
+  if(oldProduction===undefined)delete process.env.MP_PRODUCTION_ACCESS_TOKEN;else process.env.MP_PRODUCTION_ACCESS_TOKEN=oldProduction;
   process.env.MP_PIX_TEST_ACCESS_TOKEN=process.env.MP_ORDERS_TEST_ACCESS_TOKEN;assert.equal(pixTestConfiguration().ready,false);
   process.env.MP_PIX_TEST_ACCESS_TOKEN=token;process.env.MP_PIX_TEST_WEBHOOK_SECRET='';assert.equal(pixTestConfiguration().ready,false);
   process.env.MP_PIX_TEST_WEBHOOK_SECRET='test-hook';process.env.MP_ENVIRONMENT='production';assert.equal(pixTestConfiguration().ready,false);
@@ -52,4 +56,23 @@ test('Pix: status somente confirmado com valor, identidade e sandbox válidos',(
  assert.equal(classifyPixSandboxOrder(approved,id,'999',secret),'unverified');
  assert.equal(classifyPixSandboxOrder({...approved,total_amount:'49.00'},id,application,secret),'unverified');
  assert.notEqual(classifyPixSandboxOrder({...approved,total_paid_amount:'49.00'},id,application,secret),'approved');
+});
+
+test('Pix de teste rejeita identificação real e consulta a mesma order quando faltam metadados',async()=>{
+ const original=globalThis.fetch;
+ try{
+  let stored:ReturnType<typeof fixture>|undefined;let posts=0,gets=0;
+  globalThis.fetch=async(input,init)=>{
+   if(init?.method==='POST'){
+    posts++;stored=fixture(JSON.parse(String(init.body)).external_reference);
+    return Response.json({...stored,integration_data:undefined});
+   }
+   gets++;assert.equal(String(input),'https://api.mercadopago.com/v1/orders/'+id);
+   return Response.json(stored);
+  };
+  assert.equal(await createPixSandboxCheckout('test@example.com',config),ticket);
+  assert.equal(posts,1);assert.equal(gets,1);
+  globalThis.fetch=async(_input,init)=>Response.json({...fixture(JSON.parse(String(init?.body)).external_reference),id:'ORD01KS5AJ6HTK2HRQ3XJ3C2JCKP9'});
+  await assert.rejects(createPixSandboxCheckout('test@example.com',config),/pix_order_mismatch/);
+ }finally{globalThis.fetch=original}
 });

@@ -1,6 +1,10 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {parseAmount,MIN_CENTS,MAX_CENTS} from './security.ts';
 type Mode='sandbox'|'production';
+export type DonationMethod='pix'|'card'|'boleto'|'other';
+export function validDonationMethod(value:unknown):value is DonationMethod {
+ return value==='pix'||value==='card'||value==='boleto'||value==='other';
+}
 const mac=(p:string,s:string)=>createHmac('sha256',s).update(p).digest('base64url').slice(0,22);
 export function createOrderReference(cents:number,mode:Mode,secret:string){
  const p=`ns_${mode==='sandbox'?'t':'p'}_${cents}_${randomUUID().replaceAll('-','').slice(0,20)}`;
@@ -19,14 +23,15 @@ export function orderIdMatches(id:string,mode:Mode){
 }
 // Consult the seller's enabled methods, rather than sending legacy types that
 // may not exist in the account/country. The Orders API calls digital_wallet wallet.
-export function orderExcludedTypes(method:'pix'|'card',methods:unknown):string[]{
+export function orderExcludedTypes(method:DonationMethod,methods:unknown):string[]{
+ if(method==='other')return [];
  if(!Array.isArray(methods))throw new Error('payment_methods_invalid');
  const usable=methods.filter(m=>m&&typeof m==='object'&&m.status!=='inactive');
+ const allowed=method==='pix'?'bank_transfer':method==='boleto'?'ticket':'credit_card';
  const selected=method==='pix'
   ?usable.some(m=>m.id==='pix'&&m.payment_type_id==='bank_transfer')
-  :usable.some(m=>m.payment_type_id==='credit_card');
+  :usable.some(m=>m.payment_type_id===allowed);
  if(!selected)throw new Error('payment_method_unavailable');
- const allowed=method==='pix'?'bank_transfer':'credit_card';
  const types=new Set<string>();
  for(const m of usable){
   const t=m.payment_type_id;
@@ -34,7 +39,7 @@ export function orderExcludedTypes(method:'pix'|'card',methods:unknown):string[]
  }
  return [...types].sort();
 }
-export function createOrderBody(cents:number,method:'pix'|'card',email:string,ref:string,base:string,methods?:unknown){
+export function createOrderBody(cents:number,method:DonationMethod,email:string,ref:string,base:string,methods?:unknown){
  const back=(page:string)=>base+'/doacao/'+page+'?ref='+encodeURIComponent(ref);
  // In sandbox, let the hosted checkout determine available methods.
  const notAllowed=methods===undefined?undefined:orderExcludedTypes(method,methods);

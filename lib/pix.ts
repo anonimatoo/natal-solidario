@@ -7,10 +7,11 @@ import {parseAmount} from './security.ts';
 export const PIX_TEST_CENTS=5000;
 export function pixTestConfiguration(){
  const main=configuration(),token=process.env.MP_PIX_TEST_ACCESS_TOKEN;
- const application=applicationIdFromAccessToken(token);
+ const application=applicationIdFromAccessToken(token),seller=sellerIdFromAccessToken(token);
+ const realSellers=[process.env.MP_PRODUCTION_ACCESS_TOKEN,process.env.MP_ORDERS_LIVE_ACCESS_TOKEN,process.env.MP_PIX_LIVE_ACCESS_TOKEN].map(sellerIdFromAccessToken).filter(Boolean);
  const webhookSecret=process.env.MP_PIX_TEST_WEBHOOK_SECRET;
  const ready=Boolean(main.mode==='sandbox'&&process.env.ENABLE_REAL_DONATIONS==='false'&&
-   main.api==='orders'&&application&&application!==main.application&&
+   main.api==='orders'&&application&&application!==main.application&&seller&&!realSellers.includes(seller)&&
    token!==main.token&&token!==process.env.MP_PRODUCTION_ACCESS_TOKEN&&token!==process.env.MP_ORDERS_LIVE_ACCESS_TOKEN&&token!==process.env.MP_PIX_LIVE_ACCESS_TOKEN&&
    main.signing&&main.signing.length>=32&&webhookSecret?.trim());
  return {ready,token,application,signing:main.signing,webhookSecret} as const;
@@ -46,7 +47,7 @@ function validPixOrderId(id:unknown):id is string{
 }
 function pixOrderMatches(order:PixOrder,id:string,ref:string,application:string,secret:string){
  const signed=verifyOrderReference(ref,secret);
- return validPixOrderId(id)&&order.id===id&&order.type==='online'&&
+ return orderIdMatches(id,'sandbox')&&order.id===id&&order.type==='online'&&
    order.processing_mode==='automatic'&&order.external_reference===ref&&
    signed?.mode==='sandbox'&&signed.cents===PIX_TEST_CENTS&&
    order.country_code==='BRA'&&(order.currency===undefined||order.currency==='BRL')&&
@@ -55,8 +56,11 @@ function pixOrderMatches(order:PixOrder,id:string,ref:string,application:string,
 export async function createPixSandboxCheckout(email:string,config=pixTestConfiguration()){
  if(!config.ready||!config.token||!config.application||!config.signing)throw new Error('pix_test_not_configured');
  const ref=createOrderReference(PIX_TEST_CENTS,'sandbox',config.signing);
- const order=await mpRequest('/v1/orders',config.token,pixTestBody(ref,email),randomUUID()) as PixOrder;
- if(!validPixOrderId(order.id)||!pixOrderMatches(order,order.id,ref,config.application,config.signing))throw new Error('pix_order_mismatch');
+ let order=await mpRequest('/v1/orders',config.token,pixTestBody(ref,email),randomUUID()) as PixOrder;
+ if(!validPixOrderId(order.id)||!orderIdMatches(order.id,'sandbox'))throw new Error('pix_order_mismatch');
+ const id=order.id;
+ if(!orderApplicationId(order))order=await mpRequest('/v1/orders/'+id,config.token) as PixOrder;
+ if(!pixOrderMatches(order,id,ref,config.application,config.signing)||(order.user_id!==undefined&&String(order.user_id)!==sellerIdFromAccessToken(config.token)))throw new Error('pix_order_mismatch');
  const pix=singlePixPayment(order);
  if(!pix)throw new Error('pix_payment_mismatch');
  return sandboxPixTicket(pix.method.ticket_url);
@@ -74,6 +78,7 @@ export function classifyPixSandboxOrder(order:PixOrder,id:string,application:str
 export async function pixSandboxStatus(id:string,config=pixTestConfiguration()){
  if(!config.ready||!config.token||!config.application||!config.signing||!validPixOrderId(id))return 'unverified';
  const order=await mpRequest('/v1/orders/'+id,config.token) as PixOrder;
+ if(order.user_id!==undefined&&String(order.user_id)!==sellerIdFromAccessToken(config.token))return 'unverified';
  return classifyPixSandboxOrder(order,id,config.application,config.signing);
 }
 

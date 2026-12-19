@@ -8,8 +8,8 @@ import { sign } from "../lib/security.ts";
 const token = (app: string, user: string) =>
   ["APP_USR", app, "010101", "a".repeat(32), user].join("-");
 const env = {
-  MP_PIX_TEST_ACCESS_TOKEN: token("123", "42"),
-  MP_ORDERS_TEST_APPLICATION_ID: "123",
+  MP_PIX_TEST_ACCESS_TOKEN: token("931621678466487", "3949505896"),
+  MP_ORDERS_TEST_APPLICATION_ID: "931621678466487",
   MP_PIX_TEST_WEBHOOK_SECRET: "w".repeat(40),
   DONATION_SIGNING_SECRET: "s".repeat(40),
   MP_CHECKOUT_API: "orders",
@@ -20,7 +20,7 @@ const env = {
   APP_URL: "http://localhost:3000",
 };
 Object.assign(process.env, env);
-const c = configuration();
+const c = { ...configuration(), publicKey: env.NEXT_PUBLIC_MP_TEST_PUBLIC_KEY };
 const input = {
   amount: "50",
   email: "test@example.invalid",
@@ -38,9 +38,9 @@ const payment = {
 const order = {
   ...body,
   id,
-  user_id: "42",
+  user_id: "3949505896",
   currency: "BRL",
-  integration_data: { application_id: "123" },
+  integration_data: { application_id: "931621678466487" },
   ...paid,
   total_paid_amount: "50.00",
   transactions: { payments: [payment] },
@@ -185,7 +185,10 @@ test("credenciais ausentes, ambiente e identificação da aplicação", () => {
       NEXT_PUBLIC_MP_TEST_PUBLIC_KEY: "",
     };
     assert.equal(configuration().publicKey, "");
-    process.env.MP_PIX_TEST_ACCESS_TOKEN = token("123", "1405341823");
+    process.env.MP_PIX_TEST_ACCESS_TOKEN = token(
+      "931621678466487",
+      "1405341823",
+    );
     assert.equal(configuration().ready, false);
     Object.assign(process.env, {
       MP_ENVIRONMENT: "production",
@@ -314,4 +317,69 @@ test("bloqueia origem externa, carga excessiva e rajada", async () => {
   let status = 0;
   for (let i = 0; i < 62; i++) status = (await send(env.APP_URL, "{}")).status;
   assert.equal(status, 429);
+});
+import { createHash } from "node:crypto";
+import { boundPublicKey } from "../lib/mercadopago.ts";
+import { limit, notification } from "../lib/limits.ts";
+test("APP_USR em sandbox aceita a impressão esperada e rejeita troca de chave", () => {
+  const key = "APP_USR-" + randomUUID(),
+    other = "APP_USR-" + randomUUID();
+  const pin = createHash("sha256").update(key).digest("hex");
+  assert.equal(boundPublicKey(key, other, pin), key);
+  assert.equal(boundPublicKey(key, key, pin), "");
+  assert.equal(boundPublicKey(other, undefined, pin), "");
+  assert.equal(boundPublicKey(undefined, other, pin), "");
+});
+test("sandbox recusa token de outra conta ou aplicação mesmo com ID configurado", () => {
+  const original = { ...process.env };
+  try {
+    for (const [app, user] of [
+      ["931621678466487", "9"],
+      ["9", "3949505896"],
+    ]) {
+      process.env.MP_ORDERS_TEST_APPLICATION_ID = app;
+      process.env.MP_PIX_TEST_ACCESS_TOKEN = token(app, user);
+      assert.equal(configuration().ready, false);
+    }
+  } finally {
+    process.env = original;
+  }
+});
+test("limite compartilhado e deduplicação após validação, sem IP em claro", async () => {
+  const original = { ...process.env },
+    before = global.fetch;
+  try {
+    const headers = new Headers({ "x-vercel-forwarded-for": "192.0.2.1" });
+    const live = { ...c, mode: "production" as const };
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    assert.equal(await limit(headers, live), 503);
+    process.env.UPSTASH_REDIS_REST_URL = "https://fixture.upstash.io";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "fixture";
+    let count = 29;
+    const seen = new Set();
+    global.fetch = async (_, opts) => {
+      const body = String(opts?.body);
+      assert.doesNotMatch(body, /192\.0\.2\.1/);
+      const [cmd, key] = JSON.parse(body);
+      if (cmd === "EVAL") return Response.json({ result: ++count });
+      if (cmd === "SET") {
+        seen.add(key);
+        return Response.json({ result: "OK" });
+      }
+      return Response.json({ result: seen.has(key) ? "1" : null });
+    };
+    assert.equal(await limit(headers, live), 0);
+    assert.equal(await limit(headers, live), 429);
+    assert.equal(await notification(c, id, "first"), false);
+    await notification(c, id, "first", true);
+    assert.equal(await notification(c, id, "first"), true);
+    assert.equal(await notification(c, id, "second"), false);
+    global.fetch = async () => {
+      throw Error();
+    };
+    assert.equal(await limit(headers, c), 503);
+  } finally {
+    global.fetch = before;
+    process.env = original;
+  }
 });

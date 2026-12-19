@@ -1,3 +1,19 @@
+import { createHash } from "node:crypto";
+// SHA-256 of the campaign's public SDK keys. Rotate with a reviewed identity change.
+const fingerprints = {
+  sandbox: "9c57758acef33022438dbee05c57e8517b834a447d7824b3c97a78718db3a88b",
+  production:
+    "1eedd96571a77fd69e32c5c2c0cce5b8b8fc7c68d1f5ae40a073cafb48f2b644",
+};
+export function boundPublicKey(
+  key: string | undefined,
+  opposite: string | undefined,
+  expected: string,
+) {
+  if (!key || key === opposite || !/^(APP_USR|TEST)-[a-f0-9-]{36}$/i.test(key))
+    return "";
+  return createHash("sha256").update(key).digest("hex") === expected ? key : "";
+}
 import {
   applicationIdFromAccessToken,
   sellerIdFromAccessToken,
@@ -24,13 +40,6 @@ export function configuration() {
   const key = live
     ? e.NEXT_PUBLIC_MP_PUBLIC_KEY
     : e.NEXT_PUBLIC_MP_TEST_PUBLIC_KEY;
-  const publicKey =
-    key &&
-    (live
-      ? key.startsWith("APP_USR-")
-      : key.startsWith("TEST-") && key !== e.NEXT_PUBLIC_MP_PUBLIC_KEY)
-      ? key
-      : "";
   const allowed = live
     ? e.VERCEL_ENV === "production" &&
       e.ENABLE_REAL_DONATIONS === "true" &&
@@ -51,7 +60,8 @@ export function configuration() {
     : e.MP_ENVIRONMENT === "sandbox" &&
       e.ENABLE_REAL_DONATIONS === "false" &&
       e.PRODUCTION_READINESS_CONFIRMED === "false" &&
-      seller !== "1405341823" &&
+      seller === "3949505896" &&
+      application === "931621678466487" &&
       application === e.MP_ORDERS_TEST_APPLICATION_ID &&
       token !== e.MP_PIX_LIVE_ACCESS_TOKEN &&
       webhookSecret !== e.MP_PIX_LIVE_WEBHOOK_SECRET &&
@@ -75,7 +85,13 @@ export function configuration() {
     signing,
     application,
     seller,
-    publicKey,
+    publicKey: ready
+      ? boundPublicKey(
+          key,
+          live ? e.NEXT_PUBLIC_MP_TEST_PUBLIC_KEY : e.NEXT_PUBLIC_MP_PUBLIC_KEY,
+          fingerprints[mode],
+        )
+      : "",
   } as const;
 }
 export function appUrl() {

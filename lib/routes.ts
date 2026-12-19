@@ -7,8 +7,7 @@ import {
 } from "./mercadopago.ts";
 import { verifyWebhook } from "./security.ts";
 import { orderIdMatches } from "./orders.ts";
-const hits = new Map<string, number>();
-let minute = 0;
+import { limit, notification } from "./limits.ts";
 async function body(req: Request) {
   const reader = req.body?.getReader();
   if (!reader) throw Error();
@@ -32,16 +31,8 @@ export async function donation(req: Request) {
     !req.headers.get("content-type")?.startsWith("application/json")
   )
     return new Response(null, { status: 403 });
-  const now = Math.floor(Date.now() / 60000);
-  if (now !== minute) {
-    minute = now;
-    hits.clear();
-  }
-  const ip = req.headers.get("x-vercel-forwarded-for") || "local";
-  const count = (hits.get(ip) || 0) + 1;
-  if (count > 30 || hits.size > 10000)
-    return new Response(null, { status: 429 });
-  hits.set(ip, count);
+  const status = await limit(req.headers, c);
+  if (status) return new Response(null, { status });
   let data;
   try {
     data = await body(req);
@@ -105,7 +96,13 @@ export async function webhook(req: Request) {
   }
   try {
     // Read-only reconciliation. Duplicate notifications never credit a balance.
-    await readOrder(id, undefined, c);
+    const requestId = req.headers.get("x-request-id")!;
+    const status = await limit(req.headers, c, "webhook");
+    if (status) return new Response(null, { status });
+    if (!(await notification(c, id, requestId))) {
+      await readOrder(id, undefined, c);
+      await notification(c, id, requestId, true);
+    }
     return Response.json({ received: true });
   } catch {
     return new Response(null, { status: 503 });
